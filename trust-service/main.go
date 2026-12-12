@@ -3,6 +3,7 @@
 //	trust-service          запустить сервис
 //	trust-service status   показать доверие ко всем устройствам
 //	trust-service health   код выхода 0, если сервис работает
+//	trust-service reset ID забыть устройство: оно начнёт как новое
 //
 // Переменная TRUST_WINDOW меняет длину окна наблюдения (по умолчанию 10s). Короткое окно
 // удобно для показа: устройство быстрее получает полные права.
@@ -16,6 +17,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -27,9 +29,10 @@ import (
 )
 
 const (
-	eventSocket  = "/run/trust/events.sock"
-	statusSocket = "/run/trust/status.sock"
-	opaSocket    = "/run/opa/opa.sock"
+	eventSocket   = "/run/trust/events.sock"
+	controlSocket = "/run/trust/control.sock"
+	opaSocket     = "/run/opa/opa.sock"
+	stateFile     = "/var/lib/trust/state.json"
 )
 
 func main() {
@@ -45,8 +48,10 @@ func main() {
 		err = printStatus()
 	case "health":
 		_, err = fetchStatus()
+	case "reset":
+		err = reset(os.Args[2:])
 	default:
-		err = fmt.Errorf("неизвестная команда %q, есть serve, status и health", command)
+		err = fmt.Errorf("неизвестная команда %q, есть serve, status, health и reset", command)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -68,10 +73,16 @@ func serve() error {
 		cfg.Window = window
 	}
 
+	store := service.Store{Path: stateFile}
+	engine, err := store.Load(cfg)
+	if err != nil {
+		return err
+	}
+
 	// После аварийной остановки файлы сокетов остаются и мешают открыть новые.
 	// Сокеты доступны только владельцу: иначе события мог бы подделать кто угодно.
 	syscall.Umask(0o077)
-	for _, path := range []string{eventSocket, statusSocket} {
+	for _, path := range []string{eventSocket, controlSocket} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -80,33 +91,73 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	status, err := net.Listen("unix", statusSocket)
+	control, err := net.Listen("unix", controlSocket)
 	if err != nil {
 		return err
 	}
 
-	s := service.New(cfg, log)
-	log.Info("trust-сервис запущен", "events", eventSocket, "window", cfg.Window)
+	s := service.New(engine, log)
+	log.Info("trust-сервис запущен", "window", cfg.Window, "clients", len(engine.Scores()))
 
 	// Если остановилась одна часть, останавливаем и остальные: половина сервиса хуже, чем ничего.
-	done := make(chan error, 3)
-	go func() { done <- s.ReceiveEvents(ctx, events) }()
-	go func() { done <- s.ServeStatus(ctx, status) }()
-	go func() { done <- s.PublishTrust(ctx, service.NewOPA(opaSocket)) }()
-	err = <-done
-	stop()
-	return errors.Join(err, <-done, <-done)
+	parts := []func() error{
+		func() error { return s.ReceiveEvents(ctx, events) },
+		func() error { return s.ServeControl(ctx, control) },
+		func() error { return s.PublishTrust(ctx, service.NewOPA(opaSocket)) },
+		func() error { return s.KeepState(ctx, store) },
+	}
+	done := make(chan error)
+	for _, run := range parts {
+		go func() { done <- run() }()
+	}
+	var result error
+	for range parts {
+		result = errors.Join(result, <-done)
+		stop()
+	}
+	return result
+}
+
+// call обращается к работающему сервису.
+func call(method, path string) (*http.Response, error) {
+	client := http.Client{
+		Timeout: 3 * time.Second,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", controlSocket)
+		}},
+	}
+	request, err := http.NewRequest(method, "http://trust"+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(request)
+}
+
+func reset(clients []string) error {
+	if len(clients) == 0 {
+		return errors.New("укажите устройство: trust-service reset device-001")
+	}
+	for _, id := range clients {
+		response, err := call(http.MethodDelete, "/clients/"+url.PathEscape(id))
+		if err != nil {
+			return err
+		}
+		response.Body.Close()
+		switch response.StatusCode {
+		case http.StatusNoContent:
+			fmt.Printf("%s: доверие сброшено, устройство начнёт как новое\n", id)
+		case http.StatusNotFound:
+			fmt.Printf("%s: такого устройства сервис ещё не видел\n", id)
+		default:
+			return fmt.Errorf("%s: ответ %s", id, response.Status)
+		}
+	}
+	return nil
 }
 
 func fetchStatus() (service.Status, error) {
 	var status service.Status
-	client := http.Client{
-		Timeout: 3 * time.Second,
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", statusSocket)
-		}},
-	}
-	response, err := client.Get("http://trust/status")
+	response, err := call(http.MethodGet, "/status")
 	if err != nil {
 		return status, err
 	}

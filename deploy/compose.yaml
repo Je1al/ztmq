@@ -115,6 +115,7 @@ services:
     volumes:
       - trust-socket:/run/trust
       - opa-socket:/run/opa
+      - trust-state:/var/lib/trust
 
   # MQTT-брокер с плагином авторизации. Работает без root и без лишних прав;
   # сертификаты создаёт make certs.
@@ -246,6 +247,7 @@ volumes:
   ca-data: # промежуточный ключ CA, его пароль и база выпущенных сертификатов
   ca-root-offline: # ключ корневого CA; работающему step-ca недоступен
   pki-issuer: # корневой сертификат и пароли провижинеров, но не ключи CA
+  trust-state: # доверие и нормы устройств, переживает перезапуски
   go-cache: # чтобы не пересобирать Go каждый раз
   opa-socket: # сокет OPA, только в памяти
     driver_opts: &in-memory

@@ -17,7 +17,7 @@ export HOST_GID := $(shell id -g)
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-faults trust-false-positives bench ca emulator watch command trust
+.PHONY: help up down certs test test-policy test-trust test-faults test-restarts trust-false-positives bench ca emulator watch command trust trust-reset
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -51,6 +51,9 @@ command: ## Отправить команду: make command ID=device-001 CMD='{
 trust: ## Показать доверие ко всем устройствам
 	@$(COMPOSE) exec trust /trust-service status
 
+trust-reset: ## Забыть устройство, оно начнёт как новое: make trust-reset ID=device-001
+	@$(COMPOSE) exec trust /trust-service reset $(ID)
+
 # Строгая проверка, единый формат, тесты и 100% покрытие. Docker нужен, брокер и CA нет.
 test-policy: ## Проверить политику OPA
 	$(COMPOSE) run --rm policy-test check --strict /policies
@@ -74,9 +77,13 @@ test-faults: certs ## Проверить сбои OPA и trust-сервиса
 	$(COMPOSE) run --rm --build fault-test
 	$(COMPOSE) rm -sf mosquitto-faults
 
+# Нужны сертификаты из make test: сначала хотя бы раз запусти его.
+test-restarts: ## Проверить перезапуски и аварии всех частей
+	@bash deploy/test-restarts.sh
+
 test: test-policy test-trust up test-faults ## Запустить всё и проверить: политика, доверие, сбои, PKI, доступ
-	@# Новый запуск обнуляет доверие, чтобы прошлые прогоны не влияли на результат.
-	$(COMPOSE) restart trust
+	@# Доверие хранится между запусками, а прошлые прогоны не должны влиять на результат.
+	$(COMPOSE) exec -T trust /trust-service reset $(DEVICES)
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/test-pki.sh $(firstword $(DEVICES))
 	@$(COMPOSE) exec -T step-ca test ! -e /home/step/secrets/root_ca_key \
 	  && echo "  ok    корневой ключ недоступен работающему CA"
@@ -88,6 +95,7 @@ test: test-policy test-trust up test-faults ## Запустить всё и пр
 	$(COMPOSE) run --rm -e DEVICE_ID=$(firstword $(DEVICES)) access-check
 	$(COMPOSE) up -d --wait trust
 	$(COMPOSE) run --rm trust-check
+	@bash deploy/test-restarts.sh
 
 # Занимает около 12 минут. Закрой тяжёлые программы и подключи зарядку.
 bench: up ## Измерить цену проверки доступа, результат в docs/measurements/

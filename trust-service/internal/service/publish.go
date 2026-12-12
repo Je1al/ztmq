@@ -63,15 +63,6 @@ func (s *Service) trustDocument() trustDocument {
 	return trustDocument{UpdatedAt: time.Now().Unix(), Scores: s.engine.Scores()}
 }
 
-// publishSoon просит передать доверие, не дожидаясь очередной секунды. Если просьба
-// уже ждёт, вторая не нужна: передаётся всегда последнее состояние.
-func (s *Service) publishSoon() {
-	select {
-	case s.urgent <- struct{}{}:
-	default:
-	}
-}
-
 // OPA записывает доверие в память OPA через её Unix-сокет.
 type OPA struct {
 	client *http.Client

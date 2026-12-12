@@ -166,8 +166,6 @@ test_stale_trust if {
 
 test_unknown_or_malformed_trust_is_limited if {
 	every trust in [
-		{},
-		null,
 		{"updated_at": now, "scores": {}},
 		{"updated_at": now, "scores": {"device-002": 100}},
 		{"scores": {"device-001": 100}},
@@ -177,6 +175,14 @@ test_unknown_or_malformed_trust_is_limited if {
 		score([100]),
 	] {
 		levels(trust) == without_commands
+	}
+}
+
+# OPA только что запустилась, и доверие ещё не записано. Кто был в карантине, неизвестно.
+test_no_trust_data_denied if {
+	every trust in [{}, null, {"updated_at": now}, {"updated_at": now, "scores": null}, {"updated_at": now, "scores": []}] {
+		levels(trust) == set()
+		decide_with(request("publish", "devices/device-001/telemetry"), trust) == denied("trust_unknown")
 	}
 }
 

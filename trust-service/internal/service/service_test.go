@@ -18,7 +18,7 @@ import (
 var start = time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 
 func newService() *Service {
-	return New(trust.DefaultConfig(), slog.New(slog.DiscardHandler))
+	return New(trust.New(trust.DefaultConfig()), slog.New(slog.DiscardHandler))
 }
 
 // feed отправляет событие так, как это делает плагин.
@@ -132,7 +132,7 @@ func TestSocketsEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 2)
 	go func() { done <- s.ReceiveEvents(ctx, events) }()
-	go func() { done <- s.ServeStatus(ctx, listener) }()
+	go func() { done <- s.ServeControl(ctx, listener) }()
 
 	sender, err := net.Dial("unixgram", filepath.Join(dir, "e.sock"))
 	if err != nil {

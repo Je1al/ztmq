@@ -178,6 +178,10 @@ func (e *Engine) Tick(now time.Time) {
 
 // roll закрывает текущее окно, если оно закончилось, и начинает новое.
 func (e *Engine) roll(c *client, now time.Time) {
+	if c.current.start.IsZero() { // первое событие после восстановления из файла
+		c.current.start = now
+		return
+	}
 	passed := now.Sub(c.current.start) / e.cfg.Window
 	if passed < 1 { // окно ещё идёт, или часы перевели назад
 		return

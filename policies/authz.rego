@@ -98,6 +98,7 @@ actions_by_level := {
 	"full": {"publish", "subscribe", "unsubscribe", "receive"},
 	"limited": {"publish", "subscribe", "unsubscribe"},
 	"quarantine": set(),
+	"unknown": set(),
 }
 
 # Поведение операторов не оценивается.
@@ -110,12 +111,21 @@ trust_sufficient if {
 
 # Карантин действует и по старым данным: иначе из него можно было бы выйти, остановив
 # trust-сервис. А полные права требуют свежих данных.
-trust_level := "quarantine" if {
+#
+# Если о доверии не известно вообще ничего, OPA только что запустилась. Кто был в карантине,
+# она не знает, поэтому ждём первой записи: обычно это меньше секунды.
+trust_level := "unknown" if {
+	not trust_known
+} else := "quarantine" if {
 	trust_score < minimal_trust
 } else := "full" if {
 	trust_score >= full_trust
 	trust_fresh
 } else := "limited"
+
+# Отдельное правило, а не "not is_object(...)": если data.trust нет совсем, такое отрицание
+# в Rego не истинно, а не определено, и отказ не сработал бы.
+trust_known if is_object(data.trust.scores)
 
 trust_score := score if {
 	score := data.trust.scores[input.client.id]
@@ -135,4 +145,6 @@ reason := "allowed" if {
 	not certificate_valid
 } else := "topic_not_permitted" if {
 	not topic_permitted
+} else := "trust_unknown" if {
+	trust_level == "unknown"
 } else := "low_trust"

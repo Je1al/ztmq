@@ -31,6 +31,7 @@ docker compose -f deploy/compose.yaml restart opa
 | 80–100 | Всё |
 | 50–79, неизвестно или запись старше 5 секунд | Всё, кроме `receive`: команды не доставляются |
 | 0–49 | Ничего |
+| OPA только что запустилась, данных ещё нет | Ничего |
 
 ## Запрос и ответ
 
@@ -49,7 +50,7 @@ docker compose -f deploy/compose.yaml restart opa
 {"allow": true, "reason": "allowed"}
 ```
 
-Причины отказа: `invalid_client_id`, `certificate_expired`, `topic_not_permitted`, `low_trust`.
+Причины отказа: `invalid_client_id`, `certificate_expired`, `topic_not_permitted`, `low_trust`, `trust_unknown`.
 
 ## Файлы
 

@@ -28,8 +28,9 @@ type Status struct {
 
 // Service связывает приём событий с моделью доверия.
 type Service struct {
-	log    *slog.Logger
-	urgent chan struct{} // просьба передать доверие в OPA сейчас же
+	log     *slog.Logger
+	urgent  chan struct{} // просьба передать доверие в OPA сейчас же
+	unsaved chan struct{} // просьба сохранить состояние сейчас же
 
 	mu       sync.Mutex // события и запросы состояния приходят из разных горутин
 	engine   *trust.Engine
@@ -40,9 +41,9 @@ type Service struct {
 	lastTick time.Time
 }
 
-// New создаёт сервис с пустой моделью.
-func New(cfg trust.Config, log *slog.Logger) *Service {
-	return &Service{log: log, urgent: make(chan struct{}, 1), engine: trust.New(cfg)}
+// New создаёт сервис с готовой моделью, новой или восстановленной.
+func New(engine *trust.Engine, log *slog.Logger) *Service {
+	return &Service{log: log, urgent: make(chan struct{}, 1), unsaved: make(chan struct{}, 1), engine: engine}
 }
 
 // Handle учитывает одно событие.
@@ -73,7 +74,7 @@ func (s *Service) Handle(data []byte) {
 	s.engine.Observe(event)
 	after, _ := s.engine.Score(event.Client)
 	if !known || after < before {
-		s.publishSoon()
+		s.announce()
 	}
 	if known && after < before {
 		penalty, _ := s.engine.LastPenalty(event.Client)
@@ -129,16 +130,51 @@ func (s *Service) ReceiveEvents(ctx context.Context, conn net.PacketConn) error 
 	}
 }
 
-// ServeStatus отвечает на запросы GET /status, пока не завершится ctx.
-func (s *Service) ServeStatus(ctx context.Context, listener net.Listener) error {
+// announce просит передать изменение в OPA и сохранить его, не дожидаясь очередного раза.
+// Если просьба уже ждёт, вторая не нужна: обрабатывается всегда последнее состояние.
+func (s *Service) announce() {
+	for _, request := range []chan struct{}{s.urgent, s.unsaved} {
+		select {
+		case request <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Reset забывает устройство по решению оператора. false, если такого нет.
+func (s *Service) Reset(client string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.engine.Forget(client) {
+		return false
+	}
+	s.log.Warn("доверие сброшено вручную", "client", client)
+	s.announce()
+	return true
+}
+
+// handler отвечает на GET /status и DELETE /clients/{id}.
+func (s *Service) handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE /clients/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if s.Reset(r.PathValue("id")) {
+			w.WriteHeader(http.StatusNoContent)
+		} else {
+			http.Error(w, "неизвестное устройство", http.StatusNotFound)
+		}
+	})
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(s.Status()); err != nil {
 			s.log.Warn("состояние не отправлено", "error", err)
 		}
 	})
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	return mux
+}
+
+// ServeControl отвечает на запросы оператора, пока не завершится ctx.
+func (s *Service) ServeControl(ctx context.Context, listener net.Listener) error {
+	server := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second}
 	stop := context.AfterFunc(ctx, func() { server.Close() })
 	defer stop()
 

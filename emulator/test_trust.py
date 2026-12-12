@@ -1,7 +1,7 @@
 """Доверие к устройствам: атаки идут через настоящий брокер, смотрим на оценку trust-сервиса
 и на то, как меняются права.
 
-У каждого теста своё устройство, а сервис перед тестами запущен заново. Запуск: make test
+У каждого теста своё устройство, перед тестом его доверие сбрасывается. Запуск: make test
 """
 
 import http.client
@@ -14,21 +14,30 @@ from client import Refused
 from console import Operator
 from test_access import CA, CERTS, HOST, device
 
-STATUS_SOCKET = "/run/trust/status.sock"
+CONTROL_SOCKET = "/run/trust/control.sock"
 INITIAL = 70
 QUARANTINE = 50
 
 
-def trust_status():
-    """Запрос GET /status к trust-сервису через Unix-сокет."""
+def trust_request(method, path):
+    """Запрос к trust-сервису через Unix-сокет. Возвращает тело ответа."""
     connection = http.client.HTTPConnection("trust", timeout=5)
     connection.sock = socket.socket(socket.AF_UNIX)
-    connection.sock.connect(STATUS_SOCKET)
+    connection.sock.connect(CONTROL_SOCKET)
     try:
-        connection.request("GET", "/status")
-        return json.load(connection.getresponse())
+        connection.request(method, path)
+        return connection.getresponse().read()
     finally:
         connection.close()
+
+
+def trust_status():
+    return json.loads(trust_request("GET", "/status"))
+
+
+def forget(client_id):
+    """Доверие хранится между запусками, поэтому прошлые тесты надо забыть."""
+    trust_request("DELETE", f"/clients/{client_id}")
 
 
 def trust(client_id):
@@ -37,6 +46,10 @@ def trust(client_id):
 
 class TrustTest(unittest.TestCase):
     def start(self, client_id):
+        forget(client_id)
+        return self.join(client_id)
+
+    def join(self, client_id):
         client = device(CERTS / "test" / client_id, client_id=client_id, receive_commands=False)
         client.connect()
         self.addCleanup(client.close)
@@ -105,6 +118,7 @@ class TrustTest(unittest.TestCase):
         operator = Operator("operator-2", CA, own / "tls.crt", own / "tls.key", host=HOST, watch=False)
         operator.connect()
         self.addCleanup(operator.close)
+        forget("device-new")
         client = device(CERTS / "test/device-new", client_id="device-new")
         received = []
         client.on_message = lambda *message: received.append(message)
@@ -118,7 +132,7 @@ class TrustTest(unittest.TestCase):
     def test_stolen_key(self):
         """Вор и хозяин подключаются с одним сертификатом и выбивают друг друга."""
         self.start("device-shared")
-        self.start("device-shared")
+        self.join("device-shared")
         state = self.wait_for_score("device-shared", lambda score: score < QUARANTINE, timeout=20)
         self.assertEqual(state["last_penalty"]["reason"], "connects")
 

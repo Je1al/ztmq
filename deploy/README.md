@@ -20,6 +20,8 @@ Kubernetes и GitOps запланированы позже.
 | `make trust-false-positives` | Измеряет её ложные срабатывания, около минуты |
 | `make test-faults` | Проверяет сбои OPA и trust-сервиса |
 | `make trust` | Показывает доверие ко всем устройствам |
+| `make trust-reset ID=device-001` | Забывает устройство, оно начинает как новое |
+| `make test-restarts` | Убивает и перезапускает все части, карантин должен устоять |
 | `make emulator ID=device-002` | Запускает эмулятор устройства |
 | `make watch` | Показывает телеметрию всех устройств от имени оператора |
 | `make command ID=device-002 CMD='{"led": "on"}'` | Отправляет команду устройству |
@@ -63,6 +65,7 @@ flowchart TD
 |---|---|---|
 | Том `ca-data` | Промежуточный ключ, его пароль, база step-ca | да |
 | Том `ca-root-offline` | Корневой ключ и его пароль | да |
+| Том `trust-state` | Доверие и нормы устройств | нет, но изменение снимет карантин |
 | Том `pki-issuer` | Пароли провижинеров, корневой сертификат | да |
 | `deploy/certs/ca/root_ca.crt` | Корневой сертификат | нет |
 | `deploy/certs/broker/`, `deploy/certs/devices/<id>/`, `deploy/certs/operators/<имя>/` | `tls.crt` и закрытый ключ `tls.key` | ключ: да |
