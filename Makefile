@@ -2,15 +2,19 @@
 COMPOSE := docker compose -f deploy/compose.yaml
 # Устройства, для которых выпускаем сертификаты: make certs DEVICES="device-001 sensor-7"
 DEVICES ?= device-001 device-002
-# Устройство для make emulator
+# Два оператора: по одному сертификату возможно только одно соединение, и make command
+# отключал бы make watch.
+OPERATORS := operator-1 operator-2
+# Устройство для make emulator и make command
 ID ?= device-001
+CMD ?= {"led": "on"}
 
 # Выпущенные файлы должны принадлежать тебе, а не root из контейнера.
 export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy ca emulator
+.PHONY: help up down certs test test-policy ca emulator watch command
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -25,14 +29,21 @@ ca: # Только CA, при первом запуске он создаётс�
 	$(COMPOSE) up -d --wait step-ca
 
 # Работающий брокер перечитывает свой сертификат по сигналу HUP, без перезапуска.
-certs: ca ## Выпустить сертификаты брокера и устройств на 24 часа
+certs: ca ## Выпустить сертификаты брокера, устройств и оператора на 24 часа
 	@mkdir -p deploy/certs
 	$(COMPOSE) run --rm issuer broker
 	@set -e; for id in $(DEVICES); do $(COMPOSE) run --rm issuer device "$$id"; done
+	@set -e; for name in $(OPERATORS); do $(COMPOSE) run --rm issuer operator "$$name"; done
 	@if [ -n "$$($(COMPOSE) ps -q --status running mosquitto)" ]; then $(COMPOSE) kill -s HUP mosquitto; fi
 
 emulator: ## Запустить эмулятор: make emulator ID=device-002, остановка Ctrl+C
 	$(COMPOSE) run --rm --build emulator device.py --host mosquitto --certs /certs --id $(ID)
+
+watch: ## Показывать телеметрию всех устройств от имени оператора
+	$(COMPOSE) run --rm --build emulator console.py --host mosquitto --certs /certs --id operator-1 watch
+
+command: ## Отправить команду: make command ID=device-001 CMD='{"led": "on"}'
+	$(COMPOSE) run --rm --build emulator console.py --host mosquitto --certs /certs --id operator-2 send $(ID) '$(CMD)'
 
 # Строгая проверка, единый формат, тесты и 100% покрытие. Docker нужен, брокер и CA нет.
 test-policy: ## Проверить политику OPA

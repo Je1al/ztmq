@@ -39,6 +39,14 @@ struct response {
 	size_t length;
 };
 
+/* То, что известно о клиенте из его сертификата, кроме имени. */
+#define MAX_ROLE 32
+
+struct identity {
+	time_t not_after; /* конец срока, Unix-время */
+	char role[MAX_ROLE];
+};
+
 static mosquitto_plugin_id_t *plugin_id;
 static CURL *http;
 static struct curl_slist *http_headers;
@@ -60,8 +68,38 @@ static const char *action_name(int access)
 	}
 }
 
-/* Конец срока сертификата клиента, Unix-время. false, если сертификата нет. */
-static bool certificate_not_after(const struct mosquitto *client, time_t *not_after)
+/*
+ * Роль клиента: поле OU сертификата, его задаёт шаблон CA. Если поля нет, их несколько
+ * или значение подозрительное, роль остаётся пустой, и политика такому клиенту откажет.
+ */
+static void read_role(const X509 *certificate, char role[MAX_ROLE])
+{
+	const X509_NAME *subject = X509_get_subject_name(certificate);
+	int index = X509_NAME_get_index_by_NID(subject, NID_organizationalUnitName, -1);
+
+	role[0] = '\0';
+	if (index < 0 || X509_NAME_get_index_by_NID(subject, NID_organizationalUnitName, index) >= 0) {
+		return;
+	}
+
+	const ASN1_STRING *value = X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subject, index));
+	const unsigned char *text = ASN1_STRING_get0_data(value);
+	int length = ASN1_STRING_length(value);
+	if (length <= 0 || length >= MAX_ROLE) {
+		return;
+	}
+	/* Только a-z: нулевой байт внутри строки иначе обрезал бы её до чужой роли. */
+	for (int i = 0; i < length; i++) {
+		if (text[i] < 'a' || text[i] > 'z') {
+			return;
+		}
+	}
+	memcpy(role, text, (size_t)length);
+	role[length] = '\0';
+}
+
+/* Читает срок и роль из сертификата клиента. false, если сертификата нет. */
+static bool read_identity(const struct mosquitto *client, struct identity *identity)
 {
 	X509 *certificate = mosquitto_client_certificate(client);
 	if (certificate == NULL) {
@@ -71,24 +109,26 @@ static bool certificate_not_after(const struct mosquitto *client, time_t *not_af
 	struct tm utc;
 	bool ok = ASN1_TIME_to_tm(X509_get0_notAfter(certificate), &utc) == 1;
 	if (ok) {
-		*not_after = timegm(&utc);
+		identity->not_after = timegm(&utc);
+		read_role(certificate, identity->role);
 	}
 	X509_free(certificate); /* брокер отдаёт копию, освобождать её должны мы */
 	return ok;
 }
 
 /* Запрос к политике в виде JSON. Результат освобождает cJSON_free. NULL при нехватке памяти. */
-static char *build_request(const char *device, const char *action, const char *topic, time_t not_after)
+static char *build_request(const char *id, const struct identity *identity, const char *action, const char *topic)
 {
 	char *text = NULL;
 	cJSON *root = cJSON_CreateObject();
 	cJSON *input = cJSON_AddObjectToObject(root, "input");
-	cJSON *subject = cJSON_AddObjectToObject(input, "device");
+	cJSON *client = cJSON_AddObjectToObject(input, "client");
 
 	if (cJSON_AddStringToObject(input, "action", action) != NULL
 			&& cJSON_AddStringToObject(input, "topic", topic) != NULL
-			&& cJSON_AddStringToObject(subject, "id", device) != NULL
-			&& cJSON_AddNumberToObject(subject, "cert_not_after", (double)not_after) != NULL) {
+			&& cJSON_AddStringToObject(client, "id", id) != NULL
+			&& cJSON_AddStringToObject(client, "role", identity->role) != NULL
+			&& cJSON_AddNumberToObject(client, "cert_not_after", (double)identity->not_after) != NULL) {
 		text = cJSON_PrintUnformatted(root);
 	}
 	cJSON_Delete(root);
@@ -138,22 +178,22 @@ static bool ask_opa(const char *request, struct response *response, const char *
  * Решение по одной операции. reason указывает на строку для лога, она действительна
  * до удаления answer. answer вызывающий освобождает через cJSON_Delete.
  */
-static bool decide(const struct mosquitto_evt_acl_check *operation, const char *device,
+static bool decide(const struct mosquitto_evt_acl_check *operation, const char *id,
 		const char *action, cJSON **answer, const char **reason)
 {
 	static struct response response;
-	time_t not_after;
+	struct identity identity;
 
-	if (device == NULL || action == NULL || operation->topic == NULL) {
+	if (id == NULL || action == NULL || operation->topic == NULL) {
 		*reason = "incomplete_request";
 		return false;
 	}
-	if (!certificate_not_after(operation->client, &not_after)) {
+	if (!read_identity(operation->client, &identity)) {
 		*reason = "no_certificate";
 		return false;
 	}
 
-	char *request = build_request(device, action, operation->topic, not_after);
+	char *request = build_request(id, &identity, action, operation->topic);
 	if (request == NULL) {
 		*reason = "out_of_memory";
 		return false;
@@ -188,18 +228,18 @@ static int on_acl_check(int event, void *event_data, void *userdata)
 	(void)userdata;
 
 	/* Имя пользователя брокер берёт из CN проверенного сертификата. */
-	const char *device = mosquitto_client_username(operation->client);
+	const char *id = mosquitto_client_username(operation->client);
 	const char *action = action_name(operation->access);
 	const char *reason = "-";
 	cJSON *answer = NULL;
 
-	bool allowed = decide(operation, device, action, &answer, &reason);
+	bool allowed = decide(operation, id, action, &answer, &reason);
 
 	/* Разрешённых операций много, они видны только при log_type debug. */
 	mosquitto_log_printf(allowed ? MOSQ_LOG_DEBUG : MOSQ_LOG_NOTICE,
-			LOG_PREFIX "%s device=%s action=%s topic=%s reason=%s",
+			LOG_PREFIX "%s client=%s action=%s topic=%s reason=%s",
 			allowed ? "allow" : "deny",
-			device ? device : "-",
+			id ? id : "-",
 			action ? action : "-",
 			operation->topic ? operation->topic : "-",
 			reason);

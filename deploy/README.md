@@ -16,6 +16,8 @@ Kubernetes и GitOps запланированы позже.
 | `make test` | Проверяет политику, запускает всё и проверяет PKI, брокер и доступ устройств |
 | `make test-policy` | Проверяет только политику OPA |
 | `make emulator ID=device-002` | Запускает эмулятор устройства |
+| `make watch` | Показывает телеметрию всех устройств от имени оператора |
+| `make command ID=device-002 CMD='{"led": "on"}'` | Отправляет команду устройству |
 | `make down` | Останавливает контейнеры, CA сохраняется |
 
 Через 24 часа сертификаты истекают, тогда снова нужен `make certs`. Работающий брокер
@@ -46,7 +48,8 @@ docker compose -f deploy/compose.yaml logs -f mosquitto
 flowchart TD
     R[Корневой CA<br/>ключ отделён от step-ca] --> I[Промежуточный CA<br/>ключ у step-ca]
     I -->|провижинер services| B[Брокер<br/>только serverAuth, 24 ч]
-    I -->|провижинер devices| D[Устройства<br/>только clientAuth, 24 ч]
+    I -->|провижинер devices| D[Устройства<br/>OU=device, clientAuth, 24 ч]
+    I -->|провижинер operators| O[Операторы<br/>OU=operator, clientAuth, 24 ч]
 ```
 
 ## Где что лежит
@@ -57,9 +60,21 @@ flowchart TD
 | Том `ca-root-offline` | Корневой ключ и его пароль | да |
 | Том `pki-issuer` | Пароли провижинеров, корневой сертификат | да |
 | `deploy/certs/ca/root_ca.crt` | Корневой сертификат | нет |
-| `deploy/certs/broker/`, `deploy/certs/devices/<id>/` | `tls.crt` и закрытый ключ `tls.key` | ключ: да |
+| `deploy/certs/broker/`, `deploy/certs/devices/<id>/`, `deploy/certs/operators/<имя>/` | `tls.crt` и закрытый ключ `tls.key` | ключ: да |
 
 Папка `deploy/certs/` в Git не попадает.
+
+## Изменение шаблонов сертификатов
+
+Шаблоны из [pki/templates/](pki/templates/) попадают в CA при его запуске. После правки:
+
+```bash
+make down
+```
+
+```bash
+make up
+```
 
 ## Сброс PKI
 

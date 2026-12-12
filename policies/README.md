@@ -11,14 +11,17 @@ docker compose -f deploy/compose.yaml restart opa
 
 ## Что разрешено
 
-Устройству с правильным именем и действующим сертификатом:
+Клиенту с правильным именем и действующим сертификатом, в зависимости от роли:
 
-| Действие | Топик |
-|---|---|
-| `publish` | `devices/<своё имя>/telemetry` |
-| `subscribe` | `devices/<своё имя>/commands` |
+| Роль | Действие | Топик |
+|---|---|---|
+| `device` | `publish` | `devices/<своё имя>/telemetry` |
+| `device` | `subscribe`, `unsubscribe`, `receive` | `devices/<своё имя>/commands` |
+| `operator` | `publish` | `devices/<любое устройство>/commands` |
+| `operator` | `subscribe`, `unsubscribe` | `devices/<устройство или +>/telemetry` |
+| `operator` | `receive` | `devices/<любое устройство>/telemetry` |
 
-Всё остальное запрещено, в том числе подписки с `+` и `#`.
+Всё остальное запрещено. `receive` значит, что брокер собирается доставить сообщение клиенту.
 
 ## Запрос и ответ
 
@@ -26,18 +29,18 @@ docker compose -f deploy/compose.yaml restart opa
 {
   "action": "publish",
   "topic": "devices/device-001/telemetry",
-  "device": {"id": "device-001", "cert_not_after": 1797119000}
+  "client": {"id": "device-001", "role": "device", "cert_not_after": 1797119000}
 }
 ```
 
-`id` это CN проверенного сертификата, `cert_not_after` конец его срока (Unix-время, секунды).
-Ответ, правило `ztmq.authz.decision`:
+Все данные о клиенте взяты из проверенного сертификата: `id` это CN, `role` это OU,
+`cert_not_after` конец срока (Unix-время, секунды). Ответ, правило `ztmq.authz.decision`:
 
 ```json
 {"allow": true, "reason": "allowed"}
 ```
 
-Причины отказа: `invalid_device_id`, `certificate_expired`, `topic_not_permitted`.
+Причины отказа: `invalid_client_id`, `certificate_expired`, `topic_not_permitted`.
 
 Trust score в запрос добавим вместе с trust-сервисом.
 

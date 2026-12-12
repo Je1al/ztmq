@@ -6,11 +6,15 @@ import data.ztmq.authz
 # Время в тестах фиксированное, чтобы результат не зависел от часов.
 now := 1800000000
 
-request(action, topic) := {
+request_as(id, role, action, topic) := {
 	"action": action,
 	"topic": topic,
-	"device": {"id": "device-001", "cert_not_after": now + 3600},
+	"client": {"id": id, "role": role, "cert_not_after": now + 3600},
 }
+
+request(action, topic) := request_as("device-001", "device", action, topic)
+
+operator_request(action, topic) := request_as("operator-1", "operator", action, topic)
 
 decide(req) := result if {
 	result := authz.decision with input as req with time.now_ns as now * 1000000000
@@ -30,10 +34,76 @@ test_device_subscribes_to_own_commands if {
 	decide(request("subscribe", "devices/device-001/commands")) == allowed
 }
 
+test_device_receives_own_commands if {
+	decide(request("receive", "devices/device-001/commands")) == allowed
+	decide(request("unsubscribe", "devices/device-001/commands")) == allowed
+}
+
+test_operator_commands_any_device if {
+	decide(operator_request("publish", "devices/device-001/commands")) == allowed
+	decide(operator_request("publish", "devices/device-002/commands")) == allowed
+}
+
+test_operator_reads_telemetry if {
+	every action in ["subscribe", "unsubscribe"] {
+		every target in ["device-001", "+"] {
+			decide(operator_request(action, sprintf("devices/%s/telemetry", [target]))) == allowed
+		}
+	}
+	decide(operator_request("receive", "devices/device-001/telemetry")) == allowed
+}
+
+# --- Границы роли оператора ---
+
+# Оператор не может выдать свои данные за показания устройства.
+test_operator_cannot_forge_telemetry if {
+	decide(operator_request("publish", "devices/device-001/telemetry")) == denied("topic_not_permitted")
+}
+
+test_operator_limits if {
+	requests := [
+		["publish", "devices/+/commands"],
+		["publish", "devices//commands"],
+		["publish", "devices/device-001/commands/extra"],
+		["publish", "other/device-001/commands"],
+		["publish", "$SYS/device-001/commands"],
+		["receive", "devices/+/telemetry"],
+		["subscribe", "devices/+/commands"],
+		["subscribe", "devices/+/+"],
+		["subscribe", "devices/#"],
+		["subscribe", "+/+/telemetry"],
+		["subscribe", "#"],
+		["subscribe", "$SYS/#"],
+		["subscribe", "$share/group/devices/+/telemetry"],
+	]
+	every item in requests {
+		decide(operator_request(item[0], item[1])) == denied("topic_not_permitted")
+	}
+}
+
+# --- Роль ---
+
+# Права даёт роль из сертификата, а не имя, похожее на оператора.
+test_role_not_taken_from_name if {
+	req := request_as("operator-1", "device", "publish", "devices/device-001/commands")
+	decide(req) == denied("topic_not_permitted")
+}
+
+test_unknown_role_denied if {
+	every role in ["", "admin", "Operator", "operator ", null, ["operator"]] {
+		every action in ["publish", "subscribe", "receive"] {
+			every channel in ["telemetry", "commands"] {
+				req := request_as("device-001", role, action, sprintf("devices/device-001/%s", [channel]))
+				decide(req) == denied("topic_not_permitted")
+			}
+		}
+	}
+}
+
 # --- Чужие топики ---
 
 test_foreign_topics_denied if {
-	every action in ["publish", "subscribe"] {
+	every action in ["publish", "subscribe", "unsubscribe", "receive"] {
 		every channel in ["telemetry", "commands"] {
 			topic := sprintf("devices/device-002/%s", [channel])
 			decide(request(action, topic)) == denied("topic_not_permitted")
@@ -51,6 +121,7 @@ test_similar_device_name_denied if {
 test_wrong_direction_denied if {
 	decide(request("publish", "devices/device-001/commands")) == denied("topic_not_permitted")
 	decide(request("subscribe", "devices/device-001/telemetry")) == denied("topic_not_permitted")
+	decide(request("receive", "devices/device-001/telemetry")) == denied("topic_not_permitted")
 }
 
 # --- Попытки выйти за пределы своих топиков ---
@@ -83,17 +154,13 @@ test_unknown_action_denied if {
 	}
 }
 
-# --- Имя устройства ---
+# --- Имя клиента ---
 
 # Топик совпадает с именем, поэтому отказ даёт именно проверка имени.
-test_invalid_device_id_denied if {
+test_invalid_client_id_denied if {
 	every id in ["", "+", "#", "device-001/x", "Device-001", "-device", "device-001\n"] {
-		req := {
-			"action": "publish",
-			"topic": sprintf("devices/%s/telemetry", [id]),
-			"device": {"id": id, "cert_not_after": now + 3600},
-		}
-		decide(req) == denied("invalid_device_id")
+		req := request_as(id, "device", "publish", sprintf("devices/%s/telemetry", [id]))
+		decide(req) == denied("invalid_client_id")
 	}
 }
 
@@ -102,7 +169,7 @@ test_invalid_device_id_denied if {
 with_expiry(not_after) := {
 	"action": "publish",
 	"topic": "devices/device-001/telemetry",
-	"device": {"id": "device-001", "cert_not_after": not_after},
+	"client": {"id": "device-001", "role": "device", "cert_not_after": not_after},
 }
 
 test_certificate_valid_until_last_second if {
@@ -125,17 +192,17 @@ test_malformed_expiry_denied if {
 # --- Неполные запросы ---
 
 test_empty_request_denied if {
-	decide({}) == denied("invalid_device_id")
+	decide({}) == denied("invalid_client_id")
 }
 
 test_missing_fields_denied if {
 	full := request("publish", "devices/device-001/telemetry")
-	every path in ["/action", "/topic", "/device", "/device/id", "/device/cert_not_after"] {
+	every path in ["/action", "/topic", "/client", "/client/id", "/client/role", "/client/cert_not_after"] {
 		req := json.patch(full, [{"op": "remove", "path": path}])
 		not decide(req).allow
 	}
 }
 
 test_missing_input_denied if {
-	authz.decision == denied("invalid_device_id")
+	authz.decision == denied("invalid_client_id")
 }

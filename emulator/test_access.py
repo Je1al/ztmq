@@ -4,7 +4,8 @@ import os
 import unittest
 from pathlib import Path
 
-from device import ConnectionFailed, Device
+from client import ConnectionFailed
+from device import Device
 
 CERTS = Path(os.environ.get("CERTS", "/certs"))
 HOST = os.environ.get("BROKER_HOST", "mosquitto")
@@ -19,9 +20,9 @@ EXPIRED = CERTS / "test/expired"
 REASON_LOST = ("connection reset", "broken pipe")
 
 
-def device(folder=None, ca=CA, **options):
+def device(folder=None, ca=CA, client_id=ID, **options):
     cert, key = (folder / "tls.crt", folder / "tls.key") if folder else (None, None)
-    return Device(ID, ca, cert, key, host=HOST, **options)
+    return Device(client_id, ca, cert, key, host=HOST, **options)
 
 
 class AccessTest(unittest.TestCase):
@@ -44,7 +45,7 @@ class AccessTest(unittest.TestCase):
         client = device(OWN)
         client.connect()
         self.addCleanup(client.close)
-        client.publish({"temperature": 21.5})
+        client.send_telemetry({"temperature": 21.5})
 
     def test_without_certificate_is_refused(self):
         self.assert_refused(device(), "certificate required")
