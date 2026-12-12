@@ -12,6 +12,7 @@ import unittest
 from client import ConnectionFailed, Refused
 from test_access import CA, CERTS, HOST, device
 from test_topics import TopicTest, operator
+from trust_stub import TrustStub
 
 # Сертификат выпускает issue-test-certs.sh прямо перед тестами, время рядом в файле.
 EXPIRING = CERTS / "test/expiring"
@@ -56,6 +57,9 @@ class CertificateExpiryTest(TopicTest):
     def test_rights_end_with_certificate(self):
         expires_at = int((EXPIRING / "expires_at").read_text())
         self.assertGreater(expires_at - time.time(), 3, "сертификат истёк до начала теста, запустите ещё раз")
+
+        # Доверие полное: права должны пропасть именно из-за срока.
+        self.addCleanup(TrustStub({EXPIRING_ID: 100}).stop)
 
         # Запоминаем TLS-сессию, пока сертификат действует.
         raw = RawClient()

@@ -13,6 +13,14 @@
 #   }
 #
 # "receive" значит, что брокер собирается доставить сообщение этому клиенту.
+#
+# Доверие к устройствам раз в секунду записывает trust-сервис:
+#
+#   data.trust = {
+#     "updated_at": 1797119000,        время записи, Unix-время в секундах
+#     "scores": {"device-001": 95}     доверие от 0 до 100
+#   }
+#
 # Ответ: ztmq.authz.decision = {"allow": true | false, "reason": "..."}
 package ztmq.authz
 
@@ -23,6 +31,7 @@ allow if {
 	valid_client_id
 	certificate_valid
 	topic_permitted
+	trust_sufficient
 }
 
 # Что можно каждой роли в топиках devices/<устройство>/<канал>.
@@ -74,6 +83,47 @@ target_permitted("+") if {
 	input.action in {"subscribe", "unsubscribe"}
 }
 
+# --- Доверие ---
+
+full_trust := 80
+
+minimal_trust := 50
+
+# Если trust-сервис столько секунд молчит, полных прав нет ни у кого.
+max_trust_age := 5
+
+# Что остаётся устройству на каждом уровне. При ограниченном доверии подписка сохраняется,
+# но команды по ней не приходят: когда доверие вернётся, подписываться заново не придётся.
+actions_by_level := {
+	"full": {"publish", "subscribe", "unsubscribe", "receive"},
+	"limited": {"publish", "subscribe", "unsubscribe"},
+	"quarantine": set(),
+}
+
+# Поведение операторов не оценивается.
+trust_sufficient if input.client.role == "operator"
+
+trust_sufficient if {
+	input.client.role == "device"
+	input.action in actions_by_level[trust_level]
+}
+
+# Карантин действует и по старым данным: иначе из него можно было бы выйти, остановив
+# trust-сервис. А полные права требуют свежих данных.
+trust_level := "quarantine" if {
+	trust_score < minimal_trust
+} else := "full" if {
+	trust_score >= full_trust
+	trust_fresh
+} else := "limited"
+
+trust_score := score if {
+	score := data.trust.scores[input.client.id]
+	is_number(score)
+}
+
+trust_fresh if time.now_ns() < (data.trust.updated_at + max_trust_age) * 1000000000
+
 decision := {"allow": allow, "reason": reason}
 
 # Причина нужна для логов и замеров. На само решение она не влияет.
@@ -83,4 +133,6 @@ reason := "allowed" if {
 	not valid_client_id
 } else := "certificate_expired" if {
 	not certificate_valid
-} else := "topic_not_permitted"
+} else := "topic_not_permitted" if {
+	not topic_permitted
+} else := "low_trust"

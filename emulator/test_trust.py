@@ -1,4 +1,5 @@
-"""Доверие к устройствам: атаки идут через настоящий брокер, смотрим на оценку trust-сервиса.
+"""Доверие к устройствам: атаки идут через настоящий брокер, смотрим на оценку trust-сервиса
+и на то, как меняются права.
 
 У каждого теста своё устройство, а сервис перед тестами запущен заново. Запуск: make test
 """
@@ -62,11 +63,21 @@ class TrustTest(unittest.TestCase):
         self.assertNotIn("last_penalty", state)
 
     def test_flood(self):
+        """Сертификат действует, соединение открыто, а права пропадают посреди атаки."""
         client = self.start("device-flood")
-        for _ in range(1000):
-            client.send_telemetry({"temperature": 21.5})
-        state = self.wait_for_score("device-flood", lambda score: score < QUARANTINE)
-        self.assertEqual(state["last_penalty"]["reason"], "rate")
+        connections = []
+        client._client.on_pre_connect = lambda *_: connections.append("new")
+        sent = 0
+        with self.assertRaisesRegex(Refused, "Not authorized"):
+            for sent in range(5000):
+                client.send_telemetry({"temperature": 21.5})
+        # Пока норма не выучена, предел 200 сообщений за окно. Карантин наступает
+        # при двукратном превышении, то есть на 401-м сообщении.
+        print(f"\nфлуд остановлен на сообщении {sent + 1}")
+        self.assertGreater(sent, 400)
+        self.assertLess(sent, 1000)
+        self.assertEqual(connections, [], "соединение не должно было прерваться")
+        self.assertEqual(trust("device-flood")["last_penalty"]["reason"], "rate")
 
     def test_topic_scan(self):
         client = self.start("device-scan")
@@ -75,6 +86,34 @@ class TrustTest(unittest.TestCase):
                 client.subscribe(topic)
         state = self.wait_for_score("device-scan", lambda score: score < QUARANTINE)
         self.assertEqual(state["last_penalty"]["reason"], "violation")
+        self.wait_until_refused(client)
+
+    def wait_until_refused(self, client, timeout=5):
+        """Ждёт, пока у устройства пропадёт право даже на свою телеметрию."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                client.send_telemetry({"temperature": 21.5})
+            except Refused:
+                return
+            time.sleep(0.05)
+        self.fail("устройство в карантине, но публиковать может")
+
+    def test_new_device_gets_no_commands(self):
+        """Новое устройство ещё не заслужило полных прав: телеметрия идёт, команды нет."""
+        own = CERTS / "operators/operator-2"
+        operator = Operator("operator-2", CA, own / "tls.crt", own / "tls.key", host=HOST, watch=False)
+        operator.connect()
+        self.addCleanup(operator.close)
+        client = device(CERTS / "test/device-new", client_id="device-new")
+        received = []
+        client.on_message = lambda *message: received.append(message)
+        client.connect()
+        self.addCleanup(client.close)
+        client.send_telemetry({"temperature": 21.5})
+        operator.send_command("device-new", {"led": "on"})
+        time.sleep(1)
+        self.assertEqual(received, [])
 
     def test_stolen_key(self):
         """Вор и хозяин подключаются с одним сертификатом и выбивают друг друга."""

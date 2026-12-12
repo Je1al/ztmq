@@ -116,6 +116,15 @@ func (e *Engine) LastPenalty(id string) (Penalty, bool) {
 	return c.last, true
 }
 
+// Scores возвращает доверие ко всем устройствам.
+func (e *Engine) Scores() map[string]int {
+	scores := make(map[string]int, len(e.clients))
+	for id, c := range e.clients {
+		scores[id] = c.score
+	}
+	return scores
+}
+
 // Snapshot возвращает состояние всех устройств по алфавиту.
 func (e *Engine) Snapshot() []State {
 	states := make([]State, 0, len(e.clients))

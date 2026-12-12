@@ -23,6 +23,15 @@ docker compose -f deploy/compose.yaml restart opa
 
 Всё остальное запрещено. `receive` значит, что брокер собирается доставить сообщение клиенту.
 
+Права устройства зависят ещё и от доверия, которое записывает
+[trust-сервис](../trust-service/README.md):
+
+| Доверие | Что остаётся из таблицы выше |
+|---|---|
+| 80–100 | Всё |
+| 50–79, неизвестно или запись старше 5 секунд | Всё, кроме `receive`: команды не доставляются |
+| 0–49 | Ничего |
+
 ## Запрос и ответ
 
 ```json
@@ -40,9 +49,14 @@ docker compose -f deploy/compose.yaml restart opa
 {"allow": true, "reason": "allowed"}
 ```
 
-Причины отказа: `invalid_client_id`, `certificate_expired`, `topic_not_permitted`.
+Причины отказа: `invalid_client_id`, `certificate_expired`, `topic_not_permitted`, `low_trust`.
 
-Trust score в запрос добавим вместе с trust-сервисом.
+## Файлы
+
+| Файл | Назначение |
+|---|---|
+| [authz.rego](authz.rego) | Доступ клиентов к топикам |
+| [system_authz.rego](system_authz.rego) | Кто что может делать с самой OPA |
 
 ## Проверка
 

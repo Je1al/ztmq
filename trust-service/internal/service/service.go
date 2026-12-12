@@ -28,7 +28,8 @@ type Status struct {
 
 // Service связывает приём событий с моделью доверия.
 type Service struct {
-	log *slog.Logger
+	log    *slog.Logger
+	urgent chan struct{} // просьба передать доверие в OPA сейчас же
 
 	mu       sync.Mutex // события и запросы состояния приходят из разных горутин
 	engine   *trust.Engine
@@ -41,7 +42,7 @@ type Service struct {
 
 // New создаёт сервис с пустой моделью.
 func New(cfg trust.Config, log *slog.Logger) *Service {
-	return &Service{log: log, engine: trust.New(cfg)}
+	return &Service{log: log, urgent: make(chan struct{}, 1), engine: trust.New(cfg)}
 }
 
 // Handle учитывает одно событие.
@@ -71,6 +72,9 @@ func (s *Service) Handle(data []byte) {
 	before, known := s.engine.Score(event.Client)
 	s.engine.Observe(event)
 	after, _ := s.engine.Score(event.Client)
+	if !known || after < before {
+		s.publishSoon()
+	}
 	if known && after < before {
 		penalty, _ := s.engine.LastPenalty(event.Client)
 		s.log.Warn("доверие снижено", "client", event.Client, "reason", penalty.Reason, "from", before, "to", after)

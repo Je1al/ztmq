@@ -13,6 +13,8 @@ CMD ?= {"led": "on"}
 # Выпущенные файлы должны принадлежать тебе, а не root из контейнера.
 export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
+# Окно наблюдения trust-сервиса. Для показа удобно короткое: make up TRUST_WINDOW=1s
+export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
 .PHONY: help up down certs test test-policy test-trust test-faults trust-false-positives bench ca emulator watch command trust
@@ -73,15 +75,17 @@ test-faults: certs ## Проверить сбои OPA и trust-сервиса
 	$(COMPOSE) rm -sf mosquitto-faults
 
 test: test-policy test-trust up test-faults ## Запустить всё и проверить: политика, доверие, сбои, PKI, доступ
+	@# Новый запуск обнуляет доверие, чтобы прошлые прогоны не влияли на результат.
+	$(COMPOSE) restart trust
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/test-pki.sh $(firstword $(DEVICES))
 	@$(COMPOSE) exec -T step-ca test ! -e /home/step/secrets/root_ca_key \
 	  && echo "  ok    корневой ключ недоступен работающему CA"
 	@bash deploy/broker/test-broker.sh $(firstword $(DEVICES))
 	$(COMPOSE) build emulator
+	@# Права проверяем с заданным доверием, поэтому сам сервис на это время остановлен.
+	$(COMPOSE) stop trust
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-test-certs.sh $(firstword $(DEVICES))
-	$(COMPOSE) run --rm -e DEVICE_ID=$(firstword $(DEVICES)) emulator -m unittest -v test_expiry test_access test_topics
-	@# Перезапуск обнуляет доверие, чтобы прошлые прогоны не влияли на результат.
-	$(COMPOSE) restart trust
+	$(COMPOSE) run --rm -e DEVICE_ID=$(firstword $(DEVICES)) access-check
 	$(COMPOSE) up -d --wait trust
 	$(COMPOSE) run --rm trust-check
 
@@ -91,6 +95,8 @@ bench: up ## Измерить цену проверки доступа, резу
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh
 	$(COMPOSE_BENCH) up -d --wait bench-mtls bench-acl
 	@mkdir -p docs/measurements
-	$(COMPOSE_BENCH) run --rm -T emulator bench.py > docs/measurements/authz-raw.json
+	$(COMPOSE) stop trust
+	$(COMPOSE_BENCH) run --rm -T access-check bench.py > docs/measurements/authz-raw.json
+	$(COMPOSE) up -d --wait trust
 	$(COMPOSE_BENCH) rm -sf bench-mtls bench-acl
 	$(COMPOSE) run --rm -T emulator bench_report.py < docs/measurements/authz-raw.json > docs/measurements/authz.md

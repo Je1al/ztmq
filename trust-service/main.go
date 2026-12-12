@@ -3,6 +3,9 @@
 //	trust-service          запустить сервис
 //	trust-service status   показать доверие ко всем устройствам
 //	trust-service health   код выхода 0, если сервис работает
+//
+// Переменная TRUST_WINDOW меняет длину окна наблюдения (по умолчанию 10s). Короткое окно
+// удобно для показа: устройство быстрее получает полные права.
 package main
 
 import (
@@ -26,6 +29,7 @@ import (
 const (
 	eventSocket  = "/run/trust/events.sock"
 	statusSocket = "/run/trust/status.sock"
+	opaSocket    = "/run/opa/opa.sock"
 )
 
 func main() {
@@ -55,6 +59,15 @@ func serve() error {
 	defer stop()
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
+	cfg := trust.DefaultConfig()
+	if value := os.Getenv("TRUST_WINDOW"); value != "" {
+		window, err := time.ParseDuration(value)
+		if err != nil || window < 100*time.Millisecond {
+			return fmt.Errorf("TRUST_WINDOW: нужна длительность от 100ms, например 10s, а не %q", value)
+		}
+		cfg.Window = window
+	}
+
 	// После аварийной остановки файлы сокетов остаются и мешают открыть новые.
 	// Сокеты доступны только владельцу: иначе события мог бы подделать кто угодно.
 	syscall.Umask(0o077)
@@ -72,16 +85,17 @@ func serve() error {
 		return err
 	}
 
-	s := service.New(trust.DefaultConfig(), log)
-	log.Info("trust-сервис запущен", "events", eventSocket)
+	s := service.New(cfg, log)
+	log.Info("trust-сервис запущен", "events", eventSocket, "window", cfg.Window)
 
-	// Если остановилась одна часть, останавливаем и вторую: половина сервиса хуже, чем ничего.
-	done := make(chan error, 2)
+	// Если остановилась одна часть, останавливаем и остальные: половина сервиса хуже, чем ничего.
+	done := make(chan error, 3)
 	go func() { done <- s.ReceiveEvents(ctx, events) }()
 	go func() { done <- s.ServeStatus(ctx, status) }()
+	go func() { done <- s.PublishTrust(ctx, service.NewOPA(opaSocket)) }()
 	err = <-done
 	stop()
-	return errors.Join(err, <-done)
+	return errors.Join(err, <-done, <-done)
 }
 
 func fetchStatus() (service.Status, error) {

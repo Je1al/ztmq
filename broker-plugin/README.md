@@ -38,7 +38,7 @@ sequenceDiagram
 
 | `reason` | Что случилось |
 |---|---|
-| `topic_not_permitted`, `certificate_expired`, `invalid_client_id` | Отказала политика |
+| `topic_not_permitted`, `certificate_expired`, `invalid_client_id`, `low_trust` | Отказала политика |
 | `opa_unavailable` | OPA не ответила вовремя или ответила ошибкой |
 | `opa_paused` | Недавно был таймаут, OPA временно не спрашиваем |
 | `bad_opa_answer` | Ответ OPA не удалось разобрать |

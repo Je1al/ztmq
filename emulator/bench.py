@@ -20,6 +20,8 @@ import sys
 import time
 from pathlib import Path
 
+from trust_stub import TrustStub
+
 CERTS = Path("/certs")
 BROKERS = {"mtls": "bench-mtls", "acl": "bench-acl", "ztmq": "mosquitto"}
 PAYLOAD = b'{"ts": 1797050000, "temperature": 21.53, "humidity": 45.2}'
@@ -193,6 +195,9 @@ def main():
     parser.add_argument("--duration", type=float, default=5)
     args = parser.parse_args()
 
+    # Предельная нагрузка для trust-сервиса выглядит как флуд, поэтому он остановлен,
+    # а доверие у всех полное.
+    trust = TrustStub({f"bench-{number:03d}": 100 for number in range(1, 51)})
     check_brokers()
     runs = {scenario: {name: [] for name in BROKERS} for scenario in SCENARIOS}
     for repeat in range(args.repeats):
@@ -201,6 +206,7 @@ def main():
             for name in random.sample(list(BROKERS), len(BROKERS)):
                 runs[scenario][name].append(measure(BROKERS[name], duration=args.duration, **options))
         print(f"проход {repeat + 1} из {args.repeats}", file=sys.stderr, flush=True)
+    trust.stop()
 
     json.dump(
         {

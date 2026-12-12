@@ -16,8 +16,15 @@ request(action, topic) := request_as("device-001", "device", action, topic)
 
 operator_request(action, topic) := request_as("operator-1", "operator", action, topic)
 
-decide(req) := result if {
-	result := authz.decision with input as req with time.now_ns as now * 1000000000
+# Доверие в тестах по умолчанию полное: проверяем остальные правила, не завися от него.
+trusted := {"updated_at": now, "scores": {"device-001": 100}}
+
+decide(req) := decide_with(req, trusted)
+
+decide_with(req, trust) := result if {
+	result := authz.decision with input as req
+		with data.trust as trust
+		with time.now_ns as now * 1000000000
 }
 
 allowed := {"allow": true, "reason": "allowed"}
@@ -97,6 +104,85 @@ test_unknown_role_denied if {
 				decide(req) == denied("topic_not_permitted")
 			}
 		}
+	}
+}
+
+# --- Доверие ---
+
+# levels(trust) - какие действия со своими топиками доступны при таком доверии.
+levels(trust) := {action |
+	some action, channel in {
+		"publish": "telemetry",
+		"subscribe": "commands",
+		"unsubscribe": "commands",
+		"receive": "commands",
+	}
+	decide_with(request(action, sprintf("devices/device-001/%s", [channel])), trust) == allowed
+}
+
+everything := {"publish", "subscribe", "unsubscribe", "receive"}
+
+without_commands := {"publish", "subscribe", "unsubscribe"}
+
+score(value) := {"updated_at": now, "scores": {"device-001": value}}
+
+test_rights_follow_trust if {
+	every value in [100, 80] {
+		levels(score(value)) == everything
+	}
+	every value in [79, 70, 50] {
+		levels(score(value)) == without_commands
+	}
+	every value in [49, 1, 0] {
+		levels(score(value)) == set()
+	}
+}
+
+test_low_trust_is_the_reason if {
+	decide_with(request("publish", "devices/device-001/telemetry"), score(0)) == denied("low_trust")
+	decide_with(request("receive", "devices/device-001/commands"), score(70)) == denied("low_trust")
+}
+
+# Попытка выйти за свои права остаётся нарушением и в карантине.
+test_violation_is_reported_before_trust if {
+	decide_with(request("publish", "devices/device-002/telemetry"), score(0)) == denied("topic_not_permitted")
+}
+
+# Доверие только отнимает права, но никогда не добавляет.
+test_trust_does_not_grant_foreign_topics if {
+	decide_with(request("publish", "devices/device-002/telemetry"), score(100)) == denied("topic_not_permitted")
+}
+
+test_stale_trust if {
+	fresh := {"updated_at": now - 4, "scores": {"device-001": 100}}
+	levels(fresh) == everything
+	stale := {"updated_at": now - 5, "scores": {"device-001": 100}}
+	levels(stale) == without_commands
+
+	# Остановка trust-сервиса не выпускает из карантина.
+	quarantined := {"updated_at": now - 3600, "scores": {"device-001": 10}}
+	levels(quarantined) == set()
+}
+
+test_unknown_or_malformed_trust_is_limited if {
+	every trust in [
+		{},
+		null,
+		{"updated_at": now, "scores": {}},
+		{"updated_at": now, "scores": {"device-002": 100}},
+		{"scores": {"device-001": 100}},
+		{"updated_at": "now", "scores": {"device-001": 100}},
+		score("100"),
+		score(null),
+		score([100]),
+	] {
+		levels(trust) == without_commands
+	}
+}
+
+test_operator_does_not_depend_on_trust if {
+	every trust in [{}, {"updated_at": 0, "scores": {"operator-1": 0}}] {
+		decide_with(operator_request("publish", "devices/device-001/commands"), trust) == allowed
 	}
 }
 

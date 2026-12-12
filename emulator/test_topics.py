@@ -7,9 +7,16 @@ import unittest
 from client import ConnectionFailed, Refused
 from console import Operator
 from test_access import CA, CERTS, HOST, ID, OWN, device
+from trust_stub import TrustStub
 
 OTHER = "device-002" if ID != "device-002" else "device-001"
 OPERATOR_ID = "operator-1"
+
+
+def setUpModule():
+    # Здесь проверяем права, а не поведение, поэтому доверие у всех полное.
+    stub = TrustStub({ID: 100, OTHER: 100})
+    unittest.addModuleCleanup(stub.stop)
 
 
 def operator(**options):

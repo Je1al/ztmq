@@ -60,7 +60,7 @@ services:
     networks: [pki]
 
   # Точка принятия решений. Сети у неё нет вообще: запросы приходят только от брокера
-  # через Unix-сокет в общем томе.
+  # и trust-сервиса через Unix-сокет в общем томе.
   opa:
     image: *opa-image
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}" # тот же, что у брокера: писать в сокет может только он
@@ -71,6 +71,7 @@ services:
       - --addr=unix:///run/opa/opa.sock
       - --log-level=error
       - --skip-version-check
+      - --authorization=basic # что разрешено с самой OPA: policies/system_authz.rego
       - --ignore=*_test.rego
       - /policies
     restart: unless-stopped
@@ -109,8 +110,11 @@ services:
       interval: 5s
       timeout: 5s
       retries: 6
+    environment:
+      TRUST_WINDOW: ${TRUST_WINDOW:-10s}
     volumes:
       - trust-socket:/run/trust
+      - opa-socket:/run/opa
 
   # MQTT-брокер с плагином авторизации. Работает без root и без лишних прав;
   # сертификаты создаёт make certs.
@@ -143,6 +147,14 @@ services:
       - opa-socket:/run/opa
       - trust-socket:/run/trust
     networks: [mqtt]
+
+  # Тесты прав. Доверие задают сами, поэтому имеют доступ к сокету OPA.
+  access-check:
+    extends: emulator
+    profiles: [tools]
+    command: ["-m", "unittest", "-v", "test_expiry", "test_levels", "test_access", "test_topics"]
+    volumes:
+      - opa-socket:/run/opa
 
   # Тесты доверия. От эмулятора отличаются доступом к сокету trust-сервиса: у обычного
   # устройства его быть не должно, иначе оно могло бы подделать события.

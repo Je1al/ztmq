@@ -31,7 +31,7 @@ short_lived() {
 }
 
 # Устройства для тестов доверия: у каждого теста своё, чтобы оценки не смешивались.
-for id in device-calm device-flood device-scan device-shared device-steady; do
+for id in device-calm device-flood device-new device-scan device-shared device-steady; do
   mkdir -p "$tmp/$id"
   short_lived "$id" "$id" $(( $(date +%s) + 3600 ))
 done
