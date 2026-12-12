@@ -15,13 +15,13 @@ export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-faults trust-false-positives bench ca emulator watch command
+.PHONY: help up down certs test test-policy test-trust test-faults trust-false-positives bench ca emulator watch command trust
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-up: certs ## Выпустить свежие сертификаты, запустить CA и брокер
-	$(COMPOSE) up -d --wait --build mosquitto
+up: certs ## Выпустить свежие сертификаты, запустить CA, брокер, OPA и trust-сервис
+	$(COMPOSE) up -d --wait --build mosquitto trust
 
 down: ## Остановить всё, CA и сертификаты сохраняются
 	$(COMPOSE) --profile tools --profile faults down --remove-orphans
@@ -46,6 +46,9 @@ watch: ## Показывать телеметрию всех устройств 
 command: ## Отправить команду: make command ID=device-001 CMD='{"led": "on"}'
 	$(COMPOSE) run --rm --build emulator console.py --host mosquitto --certs /certs --id operator-2 send $(ID) '$(CMD)'
 
+trust: ## Показать доверие ко всем устройствам
+	@$(COMPOSE) exec trust /trust-service status
+
 # Строгая проверка, единый формат, тесты и 100% покрытие. Docker нужен, брокер и CA нет.
 test-policy: ## Проверить политику OPA
 	$(COMPOSE) run --rm policy-test check --strict /policies
@@ -64,12 +67,12 @@ trust-false-positives: ## Измерить ложные срабатывания
 	$(COMPOSE) run --rm trust-test go test -v -run TestFalsePositiveRate ./internal/trust
 
 # Брокер для этих тестов отдельный. При ошибке он остаётся, чтобы посмотреть лог.
-test-faults: certs ## Проверить, что при сбоях OPA доступ закрыт
+test-faults: certs ## Проверить сбои OPA и trust-сервиса
 	$(COMPOSE) up -d --wait --build mosquitto-faults
 	$(COMPOSE) run --rm --build fault-test
 	$(COMPOSE) rm -sf mosquitto-faults
 
-test: test-policy test-trust up test-faults ## Запустить всё и проверить: политика, доверие, сбои OPA, PKI, доступ
+test: test-policy test-trust up test-faults ## Запустить всё и проверить: политика, доверие, сбои, PKI, доступ
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/test-pki.sh $(firstword $(DEVICES))
 	@$(COMPOSE) exec -T step-ca test ! -e /home/step/secrets/root_ca_key \
 	  && echo "  ok    корневой ключ недоступен работающему CA"
@@ -77,6 +80,10 @@ test: test-policy test-trust up test-faults ## Запустить всё и пр
 	$(COMPOSE) build emulator
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-test-certs.sh $(firstword $(DEVICES))
 	$(COMPOSE) run --rm -e DEVICE_ID=$(firstword $(DEVICES)) emulator -m unittest -v test_expiry test_access test_topics
+	@# Перезапуск обнуляет доверие, чтобы прошлые прогоны не влияли на результат.
+	$(COMPOSE) restart trust
+	$(COMPOSE) up -d --wait trust
+	$(COMPOSE) run --rm trust-check
 
 # Занимает около 12 минут. Закрой тяжёлые программы и подключи зарядку.
 bench: up ## Измерить цену проверки доступа, результат в docs/measurements/

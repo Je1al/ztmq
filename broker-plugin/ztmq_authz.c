@@ -9,6 +9,7 @@
  *
  * Настройки в mosquitto.conf:
  *   plugin_opt_opa_socket   путь к Unix-сокету OPA (обязательно)
+ *   plugin_opt_trust_socket путь к сокету trust-сервиса (обязательно)
  *   plugin_opt_timeout_ms   сколько ждать ответа, по умолчанию 200 мс
  *   plugin_opt_retry_ms     сколько не обращаться к OPA после таймаута, по умолчанию 1000 мс
  *
@@ -26,6 +27,8 @@
 #include <curl/curl.h>
 #include <mosquitto.h>
 #include <openssl/x509.h>
+
+#include "events.h"
 
 #define LOG_PREFIX "ztmq-authz: "
 #define OPA_URL "http://opa/v1/data/ztmq/authz/decision"
@@ -197,20 +200,19 @@ static bool ask_opa(const char *request, struct response *response, const char *
 }
 
 /*
- * Решение по одной операции. reason указывает на строку для лога, она действительна
+ * Решение по одной операции. identity - клиент, о котором спрашиваем. reason указывает на строку для лога, она действительна
  * до удаления answer. answer вызывающий освобождает через cJSON_Delete.
  */
 static bool decide(const struct mosquitto_evt_acl_check *operation, const char *id,
-		const char *action, cJSON **answer, const char **reason)
+		const struct identity *identity, const char *action, cJSON **answer, const char **reason)
 {
 	static struct response response;
-	struct identity identity;
 
 	if (id == NULL || action == NULL || operation->topic == NULL) {
 		*reason = "incomplete_request";
 		return false;
 	}
-	if (!read_identity(operation->client, &identity)) {
+	if (identity == NULL) {
 		*reason = "no_certificate";
 		return false;
 	}
@@ -220,7 +222,7 @@ static bool decide(const struct mosquitto_evt_acl_check *operation, const char *
 		return false;
 	}
 
-	char *request = build_request(id, &identity, action, operation->topic);
+	char *request = build_request(id, identity, action, operation->topic);
 	if (request == NULL) {
 		*reason = "out_of_memory";
 		return false;
@@ -261,8 +263,10 @@ static int on_acl_check(int event, void *event_data, void *userdata)
 	const char *action = action_name(operation->access);
 	const char *reason = "-";
 	cJSON *answer = NULL;
+	struct identity identity;
+	bool known = read_identity(operation->client, &identity);
 
-	bool allowed = decide(operation, id, action, &answer, &reason);
+	bool allowed = decide(operation, id, known ? &identity : NULL, action, &answer, &reason);
 
 	/* Разрешённых операций много, они видны только при log_type debug. */
 	mosquitto_log_printf(allowed ? MOSQ_LOG_DEBUG : MOSQ_LOG_NOTICE,
@@ -272,10 +276,35 @@ static int on_acl_check(int event, void *event_data, void *userdata)
 			action ? action : "-",
 			operation->topic ? operation->topic : "-",
 			reason);
+
+	/* Доставка сообщения клиенту - не его действие, о нём она ничего не говорит. */
+	if (known && id != NULL && action != NULL && operation->access != MOSQ_ACL_READ) {
+		events_send(&(struct event){
+			.client = id, .role = identity.role, .action = action,
+			.allowed = allowed, .reason = reason, .size = operation->payloadlen,
+		});
+	}
 	cJSON_Delete(answer);
 
 	/* Другие коды ошибок брокер обрабатывает иначе, поэтому отказ всегда один и тот же. */
 	return allowed ? MOSQ_ERR_SUCCESS : MOSQ_ERR_ACL_DENIED;
+}
+
+static int on_connect(int event, void *event_data, void *userdata)
+{
+	const struct mosquitto_evt_connect *connection = event_data;
+	const char *id = mosquitto_client_username(connection->client);
+	struct identity identity;
+	(void)event;
+	(void)userdata;
+
+	if (id != NULL && read_identity(connection->client, &identity)) {
+		events_send(&(struct event){
+			.client = id, .role = identity.role, .action = "connect",
+			.allowed = true, .reason = "connected",
+		});
+	}
+	return MOSQ_ERR_SUCCESS;
 }
 
 /* Одно HTTP-соединение на всё время работы: не тратим время на подключение к OPA. */
@@ -319,17 +348,20 @@ static bool read_ms(const struct mosquitto_opt *option, long max, long *value)
 	return true;
 }
 
-/* Читает настройки. false, если сокет не указан или значение неверное. */
+/* Читает настройки. false, если сокеты не указаны или значение неверное. */
 static bool read_options(const struct mosquitto_opt *options, int count,
-		const char **socket_path, long *timeout_ms)
+		const char **socket_path, const char **trust_path, long *timeout_ms)
 {
 	*socket_path = NULL;
+	*trust_path = NULL;
 	*timeout_ms = DEFAULT_TIMEOUT_MS;
 	long retry = DEFAULT_RETRY_MS;
 
 	for (int i = 0; i < count; i++) {
 		if (strcmp(options[i].key, "opa_socket") == 0) {
 			*socket_path = options[i].value;
+		} else if (strcmp(options[i].key, "trust_socket") == 0) {
+			*trust_path = options[i].value;
 		} else if (strcmp(options[i].key, "timeout_ms") == 0) {
 			if (!read_ms(&options[i], MAX_TIMEOUT_MS, timeout_ms)) {
 				return false;
@@ -343,8 +375,8 @@ static bool read_options(const struct mosquitto_opt *options, int count,
 			return false;
 		}
 	}
-	if (*socket_path == NULL) {
-		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "plugin_opt_opa_socket is required");
+	if (*socket_path == NULL || *trust_path == NULL) {
+		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "plugin_opt_opa_socket and plugin_opt_trust_socket are required");
 		return false;
 	}
 	retry_ms = retry;
@@ -367,22 +399,27 @@ int mosquitto_plugin_init(mosquitto_plugin_id_t *identifier, void **userdata,
 		struct mosquitto_opt *options, int option_count)
 {
 	const char *socket_path;
+	const char *trust_path;
 	long timeout_ms;
 	(void)userdata;
 
 	plugin_id = identifier;
-	if (!read_options(options, option_count, &socket_path, &timeout_ms)) {
+	if (!read_options(options, option_count, &socket_path, &trust_path, &timeout_ms)) {
 		return MOSQ_ERR_INVAL;
 	}
-	if (!http_open(socket_path, timeout_ms)) {
-		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "cannot set up HTTP client");
+	if (!http_open(socket_path, timeout_ms) || !events_open(trust_path)) {
+		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "cannot set up HTTP client or event socket");
 		http_close();
 		return MOSQ_ERR_UNKNOWN;
 	}
 
 	int rc = mosquitto_callback_register(plugin_id, MOSQ_EVT_ACL_CHECK, on_acl_check, NULL, NULL);
+	if (rc == MOSQ_ERR_SUCCESS) {
+		rc = mosquitto_callback_register(plugin_id, MOSQ_EVT_CONNECT, on_connect, NULL, NULL);
+	}
 	if (rc != MOSQ_ERR_SUCCESS) {
 		http_close();
+		events_close();
 		return rc;
 	}
 	mosquitto_log_printf(MOSQ_LOG_NOTICE, LOG_PREFIX "loaded, OPA at %s, timeout %ld ms, retry after %lld ms",
@@ -397,6 +434,8 @@ int mosquitto_plugin_cleanup(void *userdata, struct mosquitto_opt *options, int 
 	(void)option_count;
 
 	int rc = mosquitto_callback_unregister(plugin_id, MOSQ_EVT_ACL_CHECK, on_acl_check, NULL);
+	mosquitto_callback_unregister(plugin_id, MOSQ_EVT_CONNECT, on_connect, NULL);
 	http_close();
+	events_close();
 	return rc;
 }

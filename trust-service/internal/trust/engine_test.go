@@ -265,6 +265,21 @@ func TestClockGoingBackwards(t *testing.T) {
 	s.want(s.score() == maxScore, "перевод часов назад не должен менять доверие")
 }
 
+func TestSnapshot(t *testing.T) {
+	s := trusted(t)
+	s.engine.Observe(Event{Client: "device-000", Kind: Violation, Time: s.now})
+	states := s.engine.Snapshot()
+	if len(states) != 2 || states[0].Client != "device-000" || states[1].Client != s.id {
+		t.Fatalf("устройства не по порядку: %+v", states)
+	}
+	if states[0].Learned || states[0].LastPenalty == nil || states[0].LastPenalty.Reason != TopicViolated {
+		t.Errorf("новый нарушитель: %+v", states[0])
+	}
+	if !states[1].Learned || states[1].LastPenalty != nil || states[1].UsualRate < 4 || states[1].UsualRate > 6 {
+		t.Errorf("исправное устройство: %+v", states[1])
+	}
+}
+
 func TestUnknownDevice(t *testing.T) {
 	engine := New(DefaultConfig())
 	if _, ok := engine.Score("nobody"); ok {

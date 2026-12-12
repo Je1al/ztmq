@@ -1,7 +1,7 @@
 # Развёртывание
 
-Docker Compose для разработки. В нём PKI на step-ca, брокер Mosquitto с плагином авторизации
-и OPA.
+Docker Compose для разработки. В нём PKI на step-ca, брокер Mosquitto с плагином авторизации,
+OPA и trust-сервис.
 Kubernetes и GitOps запланированы позже.
 
 ## Команды
@@ -18,7 +18,8 @@ Kubernetes и GitOps запланированы позже.
 | `make bench` | Измеряет цену проверки доступа, около 12 минут |
 | `make test-trust` | Проверяет модель доверия |
 | `make trust-false-positives` | Измеряет её ложные срабатывания, около минуты |
-| `make test-faults` | Проверяет, что при сбоях OPA доступ закрыт |
+| `make test-faults` | Проверяет сбои OPA и trust-сервиса |
+| `make trust` | Показывает доверие ко всем устройствам |
 | `make emulator ID=device-002` | Запускает эмулятор устройства |
 | `make watch` | Показывает телеметрию всех устройств от имени оператора |
 | `make command ID=device-002 CMD='{"led": "on"}'` | Отправляет команду устройству |

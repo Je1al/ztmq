@@ -10,13 +10,13 @@ ADD --checksum=sha256:ca30b26ccd3041c0e11fc407fe4f2e62bc445e8d8dea94a083cc60c09b
 RUN tar -xzf /tmp/mosquitto.tar.gz -C /tmp
 
 WORKDIR /src
-COPY ztmq_authz.c .
+COPY *.c *.h ./
 # Любое предупреждение компилятора останавливает сборку.
 RUN gcc -std=c11 -O2 -Wall -Wextra -Wpedantic -Wformat=2 -Wconversion -Werror \
     -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIC -shared \
     -Wl,-z,relro,-z,now -Wl,-z,noexecstack \
     -isystem /tmp/mosquitto-2.1.4/include \
-    ztmq_authz.c -o ztmq_authz.so \
+    ztmq_authz.c events.c -o ztmq_authz.so \
     -lcurl -lcjson -lcrypto
 
 FROM eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4

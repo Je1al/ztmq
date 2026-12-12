@@ -53,6 +53,7 @@ sequenceDiagram
 | Параметр | Значение |
 |---|---|
 | `plugin_opt_opa_socket` | Путь к Unix-сокету OPA, обязателен |
+| `plugin_opt_trust_socket` | Путь к сокету событий trust-сервиса, обязателен |
 | `plugin_opt_timeout_ms` | Сколько ждать ответа, 1–5000 мс, по умолчанию 200 |
 | `plugin_opt_retry_ms` | Сколько не обращаться к OPA после таймаута, 1–60000 мс, по умолчанию 1000 |
 
@@ -70,6 +71,20 @@ stateDiagram-v2
     pause --> ask: прошло retry_ms
 ```
 
+## События для trust-сервиса
+
+После каждой операции и каждого подключения плагин отправляет датаграмму в Unix-сокет:
+
+```json
+{"seq": 17, "time_ms": 1797050000123, "client": "device-001", "role": "device",
+ "action": "publish", "allowed": true, "reason": "allowed", "size": 58}
+```
+
+Плагин не ждёт ни ответа, ни места в очереди. Если сервис остановлен или завис, событие
+теряется, а брокер работает дальше. О потерях плагин пишет в лог не чаще раза в 10 секунд,
+а сервис видит их по пропускам в `seq`. Доставка сообщений клиенту (`receive`) событием
+не считается: это действие не самого клиента.
+
 ## Лог
 
 ```bash
@@ -81,7 +96,7 @@ docker compose -f deploy/compose.yaml logs mosquitto | grep ztmq-authz
 
 ## Проверка
 
-Код лежит в [ztmq_authz.c](ztmq_authz.c), тесты в
+Решения принимает [ztmq_authz.c](ztmq_authz.c), события отправляет [events.c](events.c), тесты в
 [../emulator/test_topics.py](../emulator/test_topics.py) и
 [../emulator/test_faults.py](../emulator/test_faults.py). Всё вместе запускает `make test`,
-только сбои OPA проверяет `make test-faults`.
+только сбои OPA и trust-сервиса проверяет `make test-faults`.

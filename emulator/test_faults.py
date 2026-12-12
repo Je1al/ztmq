@@ -1,8 +1,15 @@
-"""Тесты сбоев OPA: что бы она ни сделала, доступ без явного разрешения не появляется.
+"""Тесты сбоев: OPA и trust-сервиса.
 
-Работают с отдельным брокером, вместо OPA у него поддельный сервер. Запуск: make test-faults
+Что бы ни сделала OPA, доступ без явного разрешения не появляется. Что бы ни случилось
+с trust-сервисом, брокер этого не замечает.
+
+Работают с отдельным брокером, вместо сервисов у него поддельные. Запуск: make test-faults
 """
 
+import contextlib
+import json
+import os
+import socket
 import time
 import unittest
 
@@ -11,6 +18,7 @@ from fake_opa import ALLOW, DROP, HANG, FakeOpa, http
 from test_access import OWN, device
 
 SOCKET = "/run/opa/opa.sock"
+TRUST_SOCKET = "/run/trust/events.sock"
 PAUSE = 1.0  # plugin_opt_retry_ms в mosquitto.conf
 
 BAD_ANSWERS = {
@@ -94,6 +102,58 @@ class OpaFaultTest(unittest.TestCase):
 
         self.opa.answer = ALLOW
         self.wait_until_allowed(PAUSE * 3)
+
+
+class TrustFaultTest(unittest.TestCase):
+    """OPA исправна, а trust-сервис нет. Брокер не должен ни ждать его, ни отказывать."""
+
+    MESSAGES = 2000
+
+    def setUp(self):
+        opa = FakeOpa(SOCKET)
+        self.addCleanup(opa.stop)
+        time.sleep(PAUSE + 0.2)
+        self.client = device(OWN, receive_commands=False)
+        self.client.connect()
+        self.addCleanup(self.client.close)
+
+    def listen(self):
+        """Сокет есть, но события никто не читает: так выглядит зависший сервис."""
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(TRUST_SOCKET)
+        trust = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.addCleanup(trust.close)
+        trust.bind(TRUST_SOCKET)
+        self.addCleanup(os.unlink, TRUST_SOCKET)
+        return trust
+
+    def time_messages(self):
+        started = time.monotonic()
+        for _ in range(self.MESSAGES):
+            self.client.send_telemetry({"x": 1})
+        return time.monotonic() - started
+
+    def test_broker_does_not_wait_for_trust_service(self):
+        stopped = self.time_messages()
+        self.listen()
+        hung = self.time_messages()
+        print(f"\n{self.MESSAGES} сообщений: сервис остановлен {stopped:.2f} с, завис {hung:.2f} с")
+        # Если бы брокер ждал зависший сервис, сообщения остановились бы совсем.
+        self.assertLess(hung, stopped * 2 + 1)
+
+    def test_events_describe_operations(self):
+        trust = self.listen()
+        trust.settimeout(5)
+        self.client.publish(self.client.telemetry_topic, {"x": 1})
+        event = json.loads(trust.recv(65536))
+        self.assertAlmostEqual(event.pop("time_ms") / 1000, time.time(), delta=60)
+        first = event.pop("seq")
+        self.assertEqual(event, {
+            "client": self.client.client_id, "role": "device", "action": "publish",
+            "allowed": True, "reason": "allowed", "size": len(b'{"x": 1}'),
+        })
+        self.client.publish(self.client.telemetry_topic, {"x": 2})
+        self.assertEqual(json.loads(trust.recv(65536))["seq"], first + 1)
 
 
 if __name__ == "__main__":

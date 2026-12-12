@@ -11,7 +11,9 @@
 package trust
 
 import (
+	"cmp"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -50,9 +52,18 @@ const (
 
 // Penalty - одно снижение доверия.
 type Penalty struct {
-	Time   time.Time
-	Reason Reason
-	Points int
+	Time   time.Time `json:"time"`
+	Reason Reason    `json:"reason"`
+	Points int       `json:"points"`
+}
+
+// State - что известно об устройстве.
+type State struct {
+	Client      string   `json:"client"`
+	Score       int      `json:"score"`
+	Learned     bool     `json:"learned"`    // норма выучена
+	UsualRate   float64  `json:"usual_rate"` // обычное число сообщений за окно
+	LastPenalty *Penalty `json:"last_penalty,omitempty"`
 }
 
 // Engine хранит состояние всех устройств. Одновременно им может пользоваться
@@ -103,6 +114,20 @@ func (e *Engine) LastPenalty(id string) (Penalty, bool) {
 		return Penalty{}, false
 	}
 	return c.last, true
+}
+
+// Snapshot возвращает состояние всех устройств по алфавиту.
+func (e *Engine) Snapshot() []State {
+	states := make([]State, 0, len(e.clients))
+	for id, c := range e.clients {
+		state := State{Client: id, Score: c.score, Learned: c.rate.ready(e.cfg), UsualRate: c.rate.mean}
+		if last, ok := e.LastPenalty(id); ok {
+			state.LastPenalty = &last
+		}
+		states = append(states, state)
+	}
+	slices.SortFunc(states, func(a, b State) int { return cmp.Compare(a.Client, b.Client) })
+	return states
 }
 
 // Observe учитывает событие. Штраф начисляется сразу, не дожидаясь конца окна.

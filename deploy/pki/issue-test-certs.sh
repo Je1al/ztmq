@@ -2,6 +2,7 @@
 # Готовит особые сертификаты для тестов доступа (make test):
 #   certs/test/foreign/   выпущен чужим CA, но с именем нашего устройства
 #   certs/test/expired/   выпущен нашим CA, срок уже истёк
+#   certs/test/device-*/  обычные сертификаты устройств, на которых проверяем доверие
 #   certs/test/expiring/  выпущен нашим CA, истечёт вскоре после запуска тестов
 set -euo pipefail
 umask 077
@@ -26,8 +27,14 @@ short_lived() {
   step ca certificate "$2" "$tmp/$1/tls.crt" "$tmp/$1/tls.key" \
     --provisioner devices --provisioner-password-file /issuer/devices-password \
     --ca-url https://step-ca:9000 --root /issuer/root_ca.crt \
-    --not-before "$(utc $(( $3 - 600 )))" --not-after "$(utc "$3")"
+    --not-before "$(utc $(( $(date +%s) - 600 )))" --not-after "$(utc "$3")"
 }
+
+# Устройства для тестов доверия: у каждого теста своё, чтобы оценки не смешивались.
+for id in device-calm device-flood device-scan device-shared device-steady; do
+  mkdir -p "$tmp/$id"
+  short_lived "$id" "$id" $(( $(date +%s) + 3600 ))
+done
 
 # Уже истёкший сертификат CA тоже не выпустит, просто ждём.
 short_lived expired "$device" $(( $(date +%s) + 3 ))
@@ -39,6 +46,6 @@ short_lived expiring device-expiring "$expires_at"
 echo "$expires_at" > "$tmp/expiring/expires_at"
 
 mkdir -p /certs/test
-cp -r "$tmp/foreign" "$tmp/expired" "$tmp/expiring" /certs/test/
+cp -r "$tmp/foreign" "$tmp/expired" "$tmp/expiring" "$tmp"/device-* /certs/test/
 chown -R "$HOST_UID:$HOST_GID" /certs/test
 echo "Готово: certs/test"

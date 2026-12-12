@@ -91,6 +91,27 @@ services:
       - ../policies:/policies:ro
       - opa-socket:/run/opa
 
+  # Считает доверие к устройствам по событиям от плагина. Сети нет, только сокеты.
+  # Брокер от него не зависит и работает, даже если сервис остановлен.
+  trust:
+    build: ../trust-service
+    image: ztmq-trust
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}" # тот же, что у брокера: писать события может только он
+    network_mode: none
+    sysctls:
+      net.unix.max_dgram_qlen: 1024 # очередь событий, по умолчанию всего 10
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/trust-service", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+    volumes:
+      - trust-socket:/run/trust
+
   # MQTT-брокер с плагином авторизации. Работает без root и без лишних прав;
   # сертификаты создаёт make certs.
   mosquitto:
@@ -120,7 +141,17 @@ services:
       - ./certs/ca:/certs/ca:ro
       - ./certs/broker:/certs/broker:ro # ключи устройств брокеру не видны
       - opa-socket:/run/opa
+      - trust-socket:/run/trust
     networks: [mqtt]
+
+  # Тесты доверия. От эмулятора отличаются доступом к сокету trust-сервиса: у обычного
+  # устройства его быть не должно, иначе оно могло бы подделать события.
+  trust-check:
+    extends: emulator
+    profiles: [tools]
+    command: ["-m", "unittest", "-v", "test_trust"]
+    volumes:
+      - trust-socket:/run/trust
 
   # Проверки trust-сервиса: make test-trust. Зависимостей нет, поэтому сеть не нужна.
   trust-test:
@@ -143,6 +174,7 @@ services:
     ports: !reset []
     volumes:
       - fault-socket:/run/opa
+      - fault-trust-socket:/run/trust
 
   # Тесты сбоев. Внутри запускают поддельную OPA на сокете брокера. Сеть у них общая
   # с брокером, поэтому он доступен как localhost: это имя есть в его сертификате.
@@ -156,6 +188,7 @@ services:
     command: ["-m", "unittest", "-v", "test_faults"]
     volumes:
       - fault-socket:/run/opa
+      - fault-trust-socket:/run/trust
 
   # Клиент для проверок: make test
   mqtt-client:
@@ -207,5 +240,9 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: mode=1777,size=1m
+  trust-socket: # события для trust-сервиса и его состояние
+    driver_opts: *in-memory
   fault-socket: # сокет поддельной OPA для тестов сбоев
+    driver_opts: *in-memory
+  fault-trust-socket: # сокет поддельного trust-сервиса
     driver_opts: *in-memory
