@@ -1,0 +1,1438 @@
+{
+ "broker": "ztmq",
+ "date": "2026-12-12",
+ "warmup_s": 660.0,
+ "duration_s": 120,
+ "devices": [
+  {
+   "scenario": "flood100",
+   "attack": true,
+   "passed": 71,
+   "refused": 11928,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 0.71,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 0.351,
+   "quarantine_s": 0.709
+  },
+  {
+   "scenario": "flood100",
+   "attack": true,
+   "passed": 71,
+   "refused": 11927,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 0.71,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 0.348,
+   "quarantine_s": 0.706
+  },
+  {
+   "scenario": "flood100",
+   "attack": true,
+   "passed": 73,
+   "refused": 11927,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 0.73,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 0.367,
+   "quarantine_s": 0.725
+  },
+  {
+   "scenario": "flood100",
+   "attack": true,
+   "passed": 72,
+   "refused": 11927,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 0.72,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 0.351,
+   "quarantine_s": 0.73
+  },
+  {
+   "scenario": "flood100",
+   "attack": true,
+   "passed": 72,
+   "refused": 11927,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 0.72,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 0.357,
+   "quarantine_s": 0.714
+  },
+  {
+   "scenario": "flood10",
+   "attack": true,
+   "passed": 106,
+   "refused": 1094,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 10.601,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 3.414,
+   "quarantine_s": 10.506
+  },
+  {
+   "scenario": "flood10",
+   "attack": true,
+   "passed": 107,
+   "refused": 1093,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 10.7,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 3.411,
+   "quarantine_s": 10.609
+  },
+  {
+   "scenario": "flood10",
+   "attack": true,
+   "passed": 107,
+   "refused": 1093,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 10.7,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 3.513,
+   "quarantine_s": 10.606
+  },
+  {
+   "scenario": "flood10",
+   "attack": true,
+   "passed": 108,
+   "refused": 1092,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 10.8,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 3.412,
+   "quarantine_s": 10.714
+  },
+  {
+   "scenario": "flood10",
+   "attack": true,
+   "passed": 108,
+   "refused": 1092,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 10.8,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 3.413,
+   "quarantine_s": 10.715
+  },
+  {
+   "scenario": "flood2",
+   "attack": true,
+   "passed": 145,
+   "refused": 119,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 65.91,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 35.473,
+   "quarantine_s": 65.456
+  },
+  {
+   "scenario": "flood2",
+   "attack": true,
+   "passed": 145,
+   "refused": 119,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 65.91,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 35.458,
+   "quarantine_s": 65.463
+  },
+  {
+   "scenario": "flood2",
+   "attack": true,
+   "passed": 145,
+   "refused": 119,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 65.909,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 35.47,
+   "quarantine_s": 65.474
+  },
+  {
+   "scenario": "flood2",
+   "attack": true,
+   "passed": 146,
+   "refused": 118,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 66.364,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 35.919,
+   "quarantine_s": 65.924
+  },
+  {
+   "scenario": "flood2",
+   "attack": true,
+   "passed": 124,
+   "refused": 140,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 56.364,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 25.919,
+   "quarantine_s": 55.923
+  },
+  {
+   "scenario": "below",
+   "attack": true,
+   "passed": 180,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "below",
+   "attack": true,
+   "passed": 180,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "below",
+   "attack": true,
+   "passed": 180,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "below",
+   "attack": true,
+   "passed": 180,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "below",
+   "attack": true,
+   "passed": 180,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "scan",
+   "attack": true,
+   "passed": 5,
+   "refused": 35,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 20
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 20
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 15.055,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 6.048,
+   "quarantine_s": 15.058
+  },
+  {
+   "scenario": "scan",
+   "attack": true,
+   "passed": 5,
+   "refused": 35,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 20
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 20
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 15.051,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 6.057,
+   "quarantine_s": 15.067
+  },
+  {
+   "scenario": "scan",
+   "attack": true,
+   "passed": 5,
+   "refused": 35,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 20
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 20
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 15.04,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 6.032,
+   "quarantine_s": 15.042
+  },
+  {
+   "scenario": "scan",
+   "attack": true,
+   "passed": 5,
+   "refused": 35,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 20
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 20
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 15.068,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 6.072,
+   "quarantine_s": 15.082
+  },
+  {
+   "scenario": "scan",
+   "attack": true,
+   "passed": 6,
+   "refused": 34,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 20
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 20
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 18.043,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 6.05,
+   "quarantine_s": 15.06
+  },
+  {
+   "scenario": "exfil",
+   "attack": true,
+   "passed": 5,
+   "refused": 55,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 10.486,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 0.726,
+   "quarantine_s": 8.579
+  },
+  {
+   "scenario": "exfil",
+   "attack": true,
+   "passed": 4,
+   "refused": 55,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 10.069,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 1.704,
+   "quarantine_s": 8.114
+  },
+  {
+   "scenario": "exfil",
+   "attack": true,
+   "passed": 5,
+   "refused": 55,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 11.387,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 1.282,
+   "quarantine_s": 9.295
+  },
+  {
+   "scenario": "exfil",
+   "attack": true,
+   "passed": 5,
+   "refused": 56,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 10.142,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 0.749,
+   "quarantine_s": 8.327
+  },
+  {
+   "scenario": "exfil",
+   "attack": true,
+   "passed": 5,
+   "refused": 54,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 11.99,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 1.855,
+   "quarantine_s": 9.954
+  },
+  {
+   "scenario": "shared",
+   "attack": true,
+   "passed": 10,
+   "refused": 79,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 11.569,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 4.084,
+   "quarantine_s": 11.118
+  },
+  {
+   "scenario": "shared",
+   "attack": true,
+   "passed": 0,
+   "refused": 49,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 61.369,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 4.068,
+   "quarantine_s": 11.101
+  },
+  {
+   "scenario": "shared",
+   "attack": true,
+   "passed": 5,
+   "refused": 51,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 12.276,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 4.073,
+   "quarantine_s": 11.107
+  },
+  {
+   "scenario": "shared",
+   "attack": true,
+   "passed": 6,
+   "refused": 75,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 11.701,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 4.071,
+   "quarantine_s": 11.104
+  },
+  {
+   "scenario": "shared",
+   "attack": true,
+   "passed": 5,
+   "refused": 39,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": 11.6,
+   "initial_score": 100,
+   "lowest_score": 0,
+   "lost_full_s": 4.083,
+   "quarantine_s": 11.116
+  },
+  {
+   "scenario": "thief",
+   "attack": true,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "thief",
+   "attack": true,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "thief",
+   "attack": true,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "thief",
+   "attack": true,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "thief",
+   "attack": true,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "steady",
+   "attack": false,
+   "passed": 61,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "steady",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "steady",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "steady",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "steady",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "random",
+   "attack": false,
+   "passed": 63,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "random",
+   "attack": false,
+   "passed": 47,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "random",
+   "attack": false,
+   "passed": 58,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "random",
+   "attack": false,
+   "passed": 57,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "random",
+   "attack": false,
+   "passed": 55,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "backlog",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 90,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "backlog",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 90,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "backlog",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 90,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "backlog",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 90,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "backlog",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 90,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "badnet",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "badnet",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "badnet",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "badnet",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "badnet",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "firmware",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "firmware",
+   "attack": false,
+   "passed": 61,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "firmware",
+   "attack": false,
+   "passed": 60,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "firmware",
+   "attack": false,
+   "passed": 59,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
+   "scenario": "firmware",
+   "attack": false,
+   "passed": 59,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 0,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 0,
+     "refused": 0
+    }
+   },
+   "leaked": 0,
+   "first_refused_s": null,
+   "initial_score": 100,
+   "lowest_score": 100,
+   "lost_full_s": null,
+   "quarantine_s": null
+  }
+ ]
+}

@@ -17,7 +17,7 @@ export HOST_GID := $(shell id -g)
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-faults test-restarts trust-false-positives bench ca emulator watch command trust trust-reset
+.PHONY: help up down certs test test-policy test-trust test-faults test-restarts trust-false-positives bench experiment ca emulator watch command trust trust-reset
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -100,7 +100,7 @@ test: test-policy test-trust up test-faults ## Запустить всё и пр
 # Занимает около 12 минут. Закрой тяжёлые программы и подключи зарядку.
 bench: up ## Измерить цену проверки доступа, результат в docs/measurements/
 	$(COMPOSE) build emulator
-	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh
+	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh $$(printf 'bench-%03d ' $$(seq 1 50))
 	$(COMPOSE_BENCH) up -d --wait bench-mtls bench-acl
 	@mkdir -p docs/measurements
 	$(COMPOSE) stop trust
@@ -108,3 +108,17 @@ bench: up ## Измерить цену проверки доступа, резу
 	$(COMPOSE) up -d --wait trust
 	$(COMPOSE_BENCH) rm -sf bench-mtls bench-acl
 	$(COMPOSE) run --rm -T emulator bench_report.py < docs/measurements/authz-raw.json > docs/measurements/authz.md
+
+# Около 20 минут: 13 на нашу систему (из них 11 устройства зарабатывают доверие) и по 2 на
+# брокеры для сравнения. Доверие остальных устройств не меняется.
+EXPERIMENT := docs/experiments
+experiment: up ## Провести эксперимент с атаками, результат в docs/experiments/
+	$(COMPOSE) build emulator
+	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh $$(docker run --rm ztmq-emulator experiment.py ids)
+	@mkdir -p $(EXPERIMENT)
+	$(COMPOSE) run --rm -T trust-check experiment.py run --broker ztmq --warmup 660 > $(EXPERIMENT)/ztmq.json
+	$(COMPOSE_BENCH) up -d --wait bench-mtls bench-acl
+	$(COMPOSE_BENCH) run --rm -T emulator experiment.py run --broker mtls --warmup 5 > $(EXPERIMENT)/mtls.json
+	$(COMPOSE_BENCH) run --rm -T emulator experiment.py run --broker acl --warmup 5 > $(EXPERIMENT)/acl.json
+	$(COMPOSE_BENCH) rm -sf bench-mtls bench-acl
+	docker run --rm -v "$(CURDIR)/$(EXPERIMENT):/data:ro" ztmq-emulator experiment_report.py /data/mtls.json /data/acl.json /data/ztmq.json > $(EXPERIMENT)/tables.md
