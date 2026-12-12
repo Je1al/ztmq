@@ -60,9 +60,11 @@ services:
     networks: [pki]
 
   # Точка принятия решений. Сети у неё нет вообще: запросы приходят только от брокера
-  # и trust-сервиса через Unix-сокет в общем томе.
+  # и двух наших сервисов через Unix-сокет в общем томе.
   opa:
     image: *opa-image
+    labels:
+      ztmq.config: ${CONFIG_HASH:-} # меняется вместе с политиками, см. Makefile
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}" # тот же, что у брокера: писать в сокет может только он
     network_mode: none
     command:
@@ -117,11 +119,37 @@ services:
       - opa-socket:/run/opa
       - trust-state:/var/lib/trust
 
+  # Реестр действующих сертификатов: без записи в нём сертификат не действует, даже если
+  # его подписал наш CA. Сети нет, управляется командами make revoke и make reissue.
+  identity:
+    build: ../identity-service
+    image: ztmq-identity
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    network_mode: none
+    depends_on:
+      opa:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "/identity-service", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+    volumes:
+      - identity-socket:/run/identity
+      - opa-socket:/run/opa
+      - identity-state:/var/lib/identity
+
   # MQTT-брокер с плагином авторизации. Работает без root и без лишних прав;
   # сертификаты создаёт make certs.
   mosquitto:
     build: ../broker-plugin
     image: ztmq-broker
+    labels:
+      ztmq.config: ${CONFIG_HASH:-}
     depends_on:
       opa:
         condition: service_healthy
@@ -166,6 +194,15 @@ services:
     volumes:
       - trust-socket:/run/trust
 
+  # Тесты отзыва. Отзывают и возвращают клиентов сами, поэтому имеют доступ к реестру.
+  identity-check:
+    extends: emulator
+    profiles: [tools]
+    command: ["-m", "unittest", "-v", "test_revocation"]
+    volumes:
+      - identity-socket:/run/identity
+      - trust-socket:/run/trust
+
   # Проверки trust-сервиса: make test-trust. Зависимостей нет, поэтому сеть не нужна.
   trust-test:
     image: golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
@@ -177,6 +214,13 @@ services:
     volumes:
       - ../trust-service:/src:ro
       - go-cache:/root/.cache
+
+  # То же для identity-сервиса: make test-identity
+  identity-test:
+    extends: trust-test
+    profiles: [tools]
+    volumes:
+      - ../identity-service:/src:ro
 
   # Такой же брокер для тестов сбоев, но настоящей OPA у него нет: make test-faults
   mosquitto-faults:
@@ -248,6 +292,7 @@ volumes:
   ca-root-offline: # ключ корневого CA; работающему step-ca недоступен
   pki-issuer: # корневой сертификат и пароли провижинеров, но не ключи CA
   trust-state: # доверие и нормы устройств, переживает перезапуски
+  identity-state: # реестр сертификатов и отзывы, переживает перезапуски
   go-cache: # чтобы не пересобирать Go каждый раз
   opa-socket: # сокет OPA, только в памяти
     driver_opts: &in-memory
@@ -255,6 +300,8 @@ volumes:
       device: tmpfs
       o: mode=1777,size=1m
   trust-socket: # события для trust-сервиса и его состояние
+    driver_opts: *in-memory
+  identity-socket: # управление реестром
     driver_opts: *in-memory
   fault-socket: # сокет поддельной OPA для тестов сбоев
     driver_opts: *in-memory

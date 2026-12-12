@@ -81,6 +81,7 @@ class OpaApiTest(unittest.TestCase):
             ("PUT", "/v1/policies/policies/authz.rego"),
             ("DELETE", "/v1/policies/policies/authz.rego"),
             ("PUT", "/v1/data/ztmq"),
+            ("PUT", "/v1/data/identity/clients/device-001"),
             ("GET", "/v1/data"),
         ):
             with self.subTest(method=method, path=path):

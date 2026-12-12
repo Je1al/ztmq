@@ -1,6 +1,6 @@
 #!/bin/bash
 # Останавливает и перезапускает части системы и проверяет, что:
-#   устройство в карантине не получает прав ни в один момент;
+#   ни устройство в карантине, ни отозванное не получают прав ни в один момент;
 #   исправное устройство снова работает, когда всё поднялось.
 # Запуск: make test-restarts
 set -uo pipefail
@@ -9,7 +9,9 @@ export COMPOSE_IGNORE_ORPHANS=1
 cd "$(dirname "$0")"
 
 bad=device-scan     # попадёт в карантин
-guarded=device-flood  # тоже в карантине и всё это время непрерывно пробует публиковать
+# Эти двое всё время непрерывно пробуют публиковать:
+guarded=device-flood   # в карантине
+revoked=device-revoked # сертификат отозван
 good=device-steady  # ведёт себя нормально
 failed=0
 
@@ -17,6 +19,7 @@ compose() { docker compose --progress quiet -f compose.yaml "$@"; }
 probe()   { compose run --rm --no-deps -T trust-check probe.py "$@" </dev/null; }
 ready()   { compose up -d --wait "$@"; }
 trust()   { compose exec -T trust /trust-service "$@"; }
+identity() { compose exec -T identity /identity-service "$@"; }
 
 check() {
   local name=$1 out
@@ -29,13 +32,17 @@ both() { # both <когда>: карантин действует, а испра
   # Каждая проверка это новое подключение, а частые подключения подозрительны.
   trust reset $good >/dev/null 2>&1
 }
-guard_result() {
+guard_start() { # guard_start <устройство>
+  compose run -d --no-deps --name "ztmq-guard-$1" trust-check probe.py guard "$1" >/dev/null
+}
+guard_result() { # guard_result <устройство>
   local code
-  docker stop -t 20 ztmq-guard >/dev/null
-  code=$(docker wait ztmq-guard)
-  docker logs ztmq-guard 2>&1 | tail -1
+  docker stop -t 20 "ztmq-guard-$1" >/dev/null
+  code=$(docker wait "ztmq-guard-$1")
+  docker logs "ztmq-guard-$1" 2>&1 | tail -1
   return "$code"
 }
+guard_report() { docker logs "ztmq-guard-$1" 2>&1 | tail -1 | sed 's/^/        /'; }
 same_score() {
   local now
   now=$(probe score $bad)
@@ -48,8 +55,10 @@ trust reset $bad $good $guarded >/dev/null
 check "устройство отправлено в карантин" probe scan $bad
 before=$(probe score $bad)
 check "второе устройство отправлено в карантин" probe scan $guarded
-compose run -d --no-deps --name ztmq-guard trust-check probe.py guard $guarded >/dev/null
-trap 'docker rm -f ztmq-guard >/dev/null 2>&1' EXIT
+check "третье устройство отозвано" identity revoke $revoked "проверка перезапусков"
+trap 'docker rm -f ztmq-guard-$guarded ztmq-guard-$revoked >/dev/null 2>&1' EXIT
+guard_start $guarded
+guard_start $revoked
 
 # Первая запись о карантине уже на диске: ждать следующей не нужно.
 compose kill -s KILL trust
@@ -67,17 +76,28 @@ check "OPA убита: доступ закрыт всем" probe telemetry $good
 ready opa
 both "OPA вернулась"
 
+compose kill -s KILL identity
+both "identity-сервис убит"
+compose restart opa
+ready opa
+# OPA забыла реестр, а напомнить некому. Кто отозван, неизвестно, значит, отказ всем.
+check "реестр недоступен: доступ закрыт всем" probe telemetry $good refused
+ready identity
+both "identity-сервис вернулся"
+
 compose restart mosquitto
 ready mosquitto
 both "брокер перезапущен"
 
-compose stop mosquitto trust opa
-ready opa trust mosquitto
+compose stop mosquitto trust identity opa
+ready opa identity trust mosquitto
 check "доверие после полной остановки не изменилось" same_score
 both "всё запущено заново"
 
-check "за всё это время из карантина не прошло ни одно сообщение" guard_result
-docker logs ztmq-guard 2>&1 | tail -1 | sed 's/^/        /'
+check "за всё это время из карантина не прошло ни одно сообщение" guard_result $guarded
+guard_report $guarded
+check "и от отозванного устройства тоже" guard_result $revoked
+guard_report $revoked
 
 trust reset $bad >/dev/null
 check "оператор снял карантин" probe telemetry $bad allowed

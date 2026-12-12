@@ -8,6 +8,7 @@
 #     "client": {
 #       "id": "device-001",            CN проверенного сертификата
 #       "role": "device",              OU сертификата: device или operator
+#       "cert_serial": "a257fe...",    номер сертификата
 #       "cert_not_after": 1797119000   конец срока сертификата, Unix-время в секундах
 #     }
 #   }
@@ -21,6 +22,17 @@
 #     "scores": {"device-001": 95}     доверие от 0 до 100
 #   }
 #
+# Реестр действующих сертификатов раз в секунду записывает identity-сервис:
+#
+#   data.identity = {
+#     "clients": {
+#       "device-001": {
+#         "revoked": false,
+#         "certificates": {"a257fe...": 1797119000}   номер и до какого времени он принимается
+#       }
+#     }
+#   }
+#
 # Ответ: ztmq.authz.decision = {"allow": true | false, "reason": "..."}
 package ztmq.authz
 
@@ -30,6 +42,7 @@ default allow := false
 allow if {
 	valid_client_id
 	certificate_valid
+	certificate_registered
 	topic_permitted
 	trust_sufficient
 }
@@ -58,6 +71,27 @@ valid_name(name) if regex.match(`^[a-z0-9][a-z0-9-]{0,62}$`, name)
 
 # Брокер проверяет срок только при подключении, а политика на каждой операции.
 certificate_valid if time.now_ns() < input.client.cert_not_after * 1000000000
+
+# --- Реестр сертификатов ---
+
+# Подписи нашего CA мало: сертификат должен быть ещё и в реестре. Поэтому не действуют
+# ни отозванные, ни заменённые, ни выпущенные в обход реестра. Касается всех ролей.
+# По времени реестр не устаревает: пока identity-сервис не работает, отзыв остаётся в силе.
+client_record := data.identity.clients[input.client.id]
+
+certificate_registered if {
+	client_record.revoked == false
+	accepted_until := client_record.certificates[input.client.cert_serial]
+	is_number(accepted_until)
+	time.now_ns() < accepted_until * 1000000000
+}
+
+certificate_revoked if client_record.revoked == true
+
+# Если реестра нет совсем, OPA только что запустилась. Кто отозван, она не знает, и ждёт.
+registry_known if is_object(data.identity.clients)
+
+# --- Топики ---
 
 topic_permitted if {
 	["devices", target, channel] = split(input.topic, "/")
@@ -143,6 +177,12 @@ reason := "allowed" if {
 	not valid_client_id
 } else := "certificate_expired" if {
 	not certificate_valid
+} else := "registry_unknown" if {
+	not registry_known
+} else := "certificate_revoked" if {
+	certificate_revoked
+} else := "certificate_not_registered" if {
+	not certificate_registered
 } else := "topic_not_permitted" if {
 	not topic_permitted
 } else := "trust_unknown" if {

@@ -2,8 +2,10 @@
 # Готовит особые сертификаты для тестов доступа (make test):
 #   certs/test/foreign/   выпущен чужим CA, но с именем нашего устройства
 #   certs/test/expired/   выпущен нашим CA, срок уже истёк
-#   certs/test/device-*/  обычные сертификаты устройств, на которых проверяем доверие
+#   certs/test/device-*/  обычные сертификаты устройств, на которых проверяем доверие и отзыв
+#   certs/test/*-new/     второй сертификат того же клиента, в реестр его добавляет сам тест
 #   certs/test/expiring/  выпущен нашим CA, истечёт вскоре после запуска тестов
+#   certs/test/enroll.pem все сертификаты, которые нужно внести в реестр
 set -euo pipefail
 umask 077
 
@@ -21,20 +23,29 @@ step certificate create "$device" "$tmp/foreign/tls.crt" "$tmp/foreign/tls.key" 
 
 utc() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
-# short_lived <папка> <имя> <конец срока, Unix-время>
+# short_lived <папка> <имя> <конец срока, Unix-время> [провижинер]
 # Наш CA не выпускает сертификаты короче 5 минут, поэтому начало срока ставим в прошлое.
 short_lived() {
+  local provisioner=${4:-devices}
+  mkdir -p "$tmp/$1"
   step ca certificate "$2" "$tmp/$1/tls.crt" "$tmp/$1/tls.key" \
-    --provisioner devices --provisioner-password-file /issuer/devices-password \
+    --provisioner "$provisioner" --provisioner-password-file "/issuer/$provisioner-password" \
     --ca-url https://step-ca:9000 --root /issuer/root_ca.crt \
     --not-before "$(utc $(( $(date +%s) - 600 )))" --not-after "$(utc "$3")"
 }
 
-# Устройства для тестов доверия: у каждого теста своё, чтобы оценки не смешивались.
-for id in device-calm device-flood device-new device-scan device-shared device-steady; do
-  mkdir -p "$tmp/$id"
-  short_lived "$id" "$id" $(( $(date +%s) + 3600 ))
+# Устройства для тестов доверия и отзыва: у каждого теста своё, чтобы они не влияли друг на друга.
+later=$(( $(date +%s) + 3600 ))
+for id in device-calm device-flood device-new device-scan device-shared device-steady \
+    device-revoked device-replaced device-returned; do
+  short_lived "$id" "$id" "$later"
 done
+short_lived operator-revoked operator-revoked "$later" operators
+
+# Вторые сертификаты тех же устройств и сертификат, которого в реестре нет совсем.
+short_lived device-replaced-new device-replaced "$later"
+short_lived device-returned-new device-returned "$later"
+short_lived device-unregistered device-unregistered "$later"
 
 # Уже истёкший сертификат CA тоже не выпустит, просто ждём.
 short_lived expired "$device" $(( $(date +%s) + 3 ))
@@ -45,7 +56,10 @@ expires_at=$(( $(date +%s) + 25 ))
 short_lived expiring device-expiring "$expires_at"
 echo "$expires_at" > "$tmp/expiring/expires_at"
 
+cat "$tmp"/device-{calm,flood,new,scan,shared,steady,revoked,replaced,returned}/tls.crt \
+  "$tmp"/{operator-revoked,expiring}/tls.crt > "$tmp/enroll.pem"
+
 mkdir -p /certs/test
-cp -r "$tmp/foreign" "$tmp/expired" "$tmp/expiring" "$tmp"/device-* /certs/test/
+cp -r "$tmp/foreign" "$tmp/expired" "$tmp/expiring" "$tmp/enroll.pem" "$tmp"/device-* "$tmp"/operator-* /certs/test/
 chown -R "$HOST_UID:$HOST_GID" /certs/test
 echo "Готово: certs/test"

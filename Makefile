@@ -1,6 +1,8 @@
 # Основные команды проекта. Список: make help
 COMPOSE := docker compose -f deploy/compose.yaml
 COMPOSE_BENCH := $(COMPOSE) -f deploy/bench/compose.yaml
+# Вносит в реестр сертификаты из стандартного ввода. Без этого они не действуют.
+ENROLL := $(COMPOSE) exec -T identity /identity-service enroll
 # Устройства, для которых выпускаем сертификаты: make certs DEVICES="device-001 sensor-7"
 DEVICES ?= device-001 device-002
 # Два оператора: по одному сертификату возможно только одно соединение, и make command
@@ -9,21 +11,29 @@ OPERATORS := operator-1 operator-2
 # Устройство для make emulator и make command
 ID ?= device-001
 CMD ?= {"led": "on"}
+# Почему отзываем: make revoke ID=device-001 REASON="ключ украден"
+export REASON ?=
+KIND = $(if $(filter operator-%,$(ID)),operator,device)
+# Отзыв и возвращение слишком важны, чтобы срабатывать на имени по умолчанию.
+NEED_ID = @[ "$(origin ID)" != file ] || { echo "Укажи клиента: make $@ ID=device-001" >&2; exit 2; }
 
 # Выпущенные файлы должны принадлежать тебе, а не root из контейнера.
 export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
+# OPA и брокер читают политики и настройки только при запуске. По этой метке make up замечает,
+# что файлы изменились, и пересоздаёт контейнеры. Иначе они молча работали бы по старым правилам.
+export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf | cksum | cut -d' ' -f1)
 # Окно наблюдения trust-сервиса. Для показа удобно короткое: make up TRUST_WINDOW=1s
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-faults test-restarts trust-false-positives bench experiment ca emulator watch command trust trust-reset
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts trust-false-positives bench experiment ca emulator watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-up: certs ## Выпустить свежие сертификаты, запустить CA, брокер, OPA и trust-сервис
-	$(COMPOSE) up -d --wait --build mosquitto trust
+up: certs ## Выпустить свежие сертификаты, запустить всю систему
+	$(COMPOSE) up -d --wait --build mosquitto trust identity
 
 down: ## Остановить всё, CA и сертификаты сохраняются
 	$(COMPOSE) --profile tools --profile faults down --remove-orphans
@@ -38,6 +48,9 @@ certs: ca ## Выпустить сертификаты брокера, устр�
 	@set -e; for id in $(DEVICES); do $(COMPOSE) run --rm issuer device "$$id"; done
 	@set -e; for name in $(OPERATORS); do $(COMPOSE) run --rm issuer operator "$$name"; done
 	@if [ -n "$$($(COMPOSE) ps -q --status running mosquitto)" ]; then $(COMPOSE) kill -s HUP mosquitto; fi
+	@# Прежние сертификаты принимаются ещё 10 минут. Отозванные клиенты остаются отозванными.
+	$(COMPOSE) up -d --wait --build identity
+	@cat $(DEVICES:%=deploy/certs/devices/%/tls.crt) $(OPERATORS:%=deploy/certs/operators/%/tls.crt) | $(ENROLL)
 
 emulator: ## Запустить эмулятор: make emulator ID=device-002, остановка Ctrl+C
 	$(COMPOSE) run --rm --build emulator device.py --host mosquitto --certs /certs --id $(ID)
@@ -54,6 +67,20 @@ trust: ## Показать доверие ко всем устройствам
 trust-reset: ## Забыть устройство, оно начнёт как новое: make trust-reset ID=device-001
 	@$(COMPOSE) exec trust /trust-service reset $(ID)
 
+registry: ## Показать реестр сертификатов и отзывы
+	@$(COMPOSE) exec -T identity /identity-service status
+
+revoke: ## Отозвать клиента немедленно: make revoke ID=device-001 REASON="ключ украден"
+	$(NEED_ID)
+	@$(COMPOSE) exec -T identity /identity-service revoke "$(ID)" "$$REASON"
+
+reissue: ca ## Вернуть отозванного клиента с новым ключом: make reissue ID=device-001
+	$(NEED_ID)
+	$(COMPOSE) run --rm issuer $(KIND) "$(ID)"
+	@$(ENROLL) --restore < "deploy/certs/$(KIND)s/$(ID)/tls.crt"
+	@# Доверие считалось по поведению вора тоже, поэтому начинаем заново.
+	@if [ $(KIND) = device ]; then $(COMPOSE) exec -T trust /trust-service reset "$(ID)"; fi
+
 # Строгая проверка, единый формат, тесты и 100% покрытие. Docker нужен, брокер и CA нет.
 test-policy: ## Проверить политику OPA
 	$(COMPOSE) run --rm policy-test check --strict /policies
@@ -61,10 +88,18 @@ test-policy: ## Проверить политику OPA
 	$(COMPOSE) run --rm policy-test test /policies
 	$(COMPOSE) run --rm policy-test test --coverage --threshold 100 --format json /policies > /dev/null
 
-test-trust: ## Проверить модель доверия
-	@$(COMPOSE) run --rm trust-test sh -c 'test -z "$$(gofmt -l .)" || { echo "нужен gofmt:"; gofmt -l .; exit 1; }'
-	$(COMPOSE) run --rm trust-test go vet ./...
-	$(COMPOSE) run --rm trust-test go test -cover ./...
+# $(call go_check,<сервис>): формат, подозрительные места, тесты
+define go_check
+	@$(COMPOSE) run --rm $(1) sh -c 'test -z "$$(gofmt -l .)" || { echo "нужен gofmt:"; gofmt -l .; exit 1; }'
+	$(COMPOSE) run --rm $(1) go vet ./...
+	$(COMPOSE) run --rm $(1) go test -cover ./...
+endef
+
+test-trust: ## Проверить trust-сервис и модель доверия
+	$(call go_check,trust-test)
+
+test-identity: ## Проверить identity-сервис и реестр сертификатов
+	$(call go_check,identity-test)
 
 # Около минуты. Число устройств можно изменить: make trust-false-positives TRUST_DEVICES=500
 trust-false-positives: export TRUST_DEVICES ?= 3000
@@ -81,7 +116,7 @@ test-faults: certs ## Проверить сбои OPA и trust-сервиса
 test-restarts: ## Проверить перезапуски и аварии всех частей
 	@bash deploy/test-restarts.sh
 
-test: test-policy test-trust up test-faults ## Запустить всё и проверить: политика, доверие, сбои, PKI, доступ
+test: test-policy test-trust test-identity up test-faults ## Запустить всё и проверить: политика, сервисы, сбои, PKI, доступ, отзыв
 	@# Доверие хранится между запусками, а прошлые прогоны не должны влиять на результат.
 	$(COMPOSE) exec -T trust /trust-service reset $(DEVICES)
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/test-pki.sh $(firstword $(DEVICES))
@@ -92,15 +127,19 @@ test: test-policy test-trust up test-faults ## Запустить всё и пр
 	@# Права проверяем с заданным доверием, поэтому сам сервис на это время остановлен.
 	$(COMPOSE) stop trust
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-test-certs.sh $(firstword $(DEVICES))
+	@# Прошлый прогон оставил отозванных клиентов, у них теперь новые сертификаты.
+	@$(ENROLL) --restore < deploy/certs/test/enroll.pem
 	$(COMPOSE) run --rm -e DEVICE_ID=$(firstword $(DEVICES)) access-check
 	$(COMPOSE) up -d --wait trust
 	$(COMPOSE) run --rm trust-check
+	$(COMPOSE) run --rm identity-check
 	@bash deploy/test-restarts.sh
 
 # Занимает около 12 минут. Закрой тяжёлые программы и подключи зарядку.
 bench: up ## Измерить цену проверки доступа, результат в docs/measurements/
 	$(COMPOSE) build emulator
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh $$(printf 'bench-%03d ' $$(seq 1 50))
+	@cat deploy/certs/bench/bench-*/tls.crt | $(ENROLL)
 	$(COMPOSE_BENCH) up -d --wait bench-mtls bench-acl
 	@mkdir -p docs/measurements
 	$(COMPOSE_BENCH) up -d --wait trust
@@ -117,6 +156,7 @@ EXPERIMENT := docs/experiments
 experiment: up ## Провести эксперимент с атаками, результат в docs/experiments/
 	$(COMPOSE) build emulator
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh $$(docker run --rm ztmq-emulator experiment.py ids)
+	@cat deploy/certs/bench/exp-*/tls.crt | $(ENROLL)
 	@mkdir -p $(EXPERIMENT)
 	$(COMPOSE) run --rm -T trust-check experiment.py run --broker ztmq --warmup 660 > $(EXPERIMENT)/ztmq.json
 	$(COMPOSE_BENCH) up -d --wait bench-mtls bench-acl

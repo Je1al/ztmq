@@ -49,9 +49,14 @@ struct response {
 /* То, что известно о клиенте из его сертификата, кроме имени. */
 #define MAX_ROLE 32
 
+/* Номер по стандарту занимает до 20 байт. Запас на случай других CA, плюс нуль в конце. */
+#define MAX_SERIAL_BYTES 32
+#define MAX_SERIAL (MAX_SERIAL_BYTES * 2 + 1)
+
 struct identity {
 	time_t not_after; /* конец срока, Unix-время */
 	char role[MAX_ROLE];
+	char serial[MAX_SERIAL]; /* номер сертификата */
 };
 
 static mosquitto_plugin_id_t *plugin_id;
@@ -120,7 +125,31 @@ static void read_role(const X509 *certificate, char role[MAX_ROLE])
 	role[length] = '\0';
 }
 
-/* Читает срок и роль из сертификата клиента. false, если сертификата нет. */
+/*
+ * Номер сертификата: строчные шестнадцатеричные цифры, два знака на байт. Точно так же его
+ * записывает реестр (identity-service), иначе номера не совпали бы.
+ */
+static bool read_serial(const X509 *certificate, char serial[MAX_SERIAL])
+{
+	static const char digits[] = "0123456789abcdef";
+	unsigned char bytes[MAX_SERIAL_BYTES];
+	BIGNUM *number = ASN1_INTEGER_to_BN(X509_get0_serialNumber(certificate), NULL);
+	int length = number != NULL && !BN_is_negative(number) ? BN_num_bytes(number) : 0;
+	bool ok = length > 0 && length <= MAX_SERIAL_BYTES;
+
+	if (ok) {
+		BN_bn2bin(number, bytes);
+		for (int i = 0; i < length; i++) {
+			serial[2 * i] = digits[bytes[i] >> 4];
+			serial[2 * i + 1] = digits[bytes[i] & 0x0f];
+		}
+		serial[2 * length] = '\0';
+	}
+	BN_free(number);
+	return ok;
+}
+
+/* Читает срок, роль и номер из сертификата клиента. false, если сертификата нет. */
 static bool read_identity(const struct mosquitto *client, struct identity *identity)
 {
 	X509 *certificate = mosquitto_client_certificate(client);
@@ -129,7 +158,8 @@ static bool read_identity(const struct mosquitto *client, struct identity *ident
 	}
 
 	struct tm utc;
-	bool ok = ASN1_TIME_to_tm(X509_get0_notAfter(certificate), &utc) == 1;
+	bool ok = ASN1_TIME_to_tm(X509_get0_notAfter(certificate), &utc) == 1
+		&& read_serial(certificate, identity->serial);
 	if (ok) {
 		identity->not_after = timegm(&utc);
 		read_role(certificate, identity->role);
@@ -150,6 +180,7 @@ static char *build_request(const char *id, const struct identity *identity, cons
 			&& cJSON_AddStringToObject(input, "topic", topic) != NULL
 			&& cJSON_AddStringToObject(client, "id", id) != NULL
 			&& cJSON_AddStringToObject(client, "role", identity->role) != NULL
+			&& cJSON_AddStringToObject(client, "cert_serial", identity->serial) != NULL
 			&& cJSON_AddNumberToObject(client, "cert_not_after", (double)identity->not_after) != NULL) {
 		text = cJSON_PrintUnformatted(root);
 	}

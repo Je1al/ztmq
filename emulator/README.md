@@ -75,6 +75,8 @@ make command ID=device-001 CMD='{"led": "on"}'
 Смену прав вместе с доверием проверяет [test_levels.py](test_levels.py), доверие в нём
 задаёт сам тест.
 
+Отзыв и реестр сертификатов проверяет [test_revocation.py](test_revocation.py).
+
 Оценку поведения проверяет [test_trust.py](test_trust.py): флуд, разведка чужих топиков и один ключ
 у двоих идут через настоящий брокер.
 

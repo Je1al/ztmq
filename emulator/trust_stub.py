@@ -5,25 +5,18 @@
 Настоящий trust-сервис при этом должен быть остановлен.
 """
 
-import http.client
 import json
-import socket
 import threading
 import time
+
+import unix_http
 
 OPA_SOCKET = "/run/opa/opa.sock"
 
 
 def opa_request(method, path, body=None):
-    """Запрос к OPA через Unix-сокет. Возвращает код ответа."""
-    connection = http.client.HTTPConnection("opa", timeout=5)
-    connection.sock = socket.socket(socket.AF_UNIX)
-    connection.sock.connect(OPA_SOCKET)
-    try:
-        connection.request(method, path, json.dumps(body))
-        return connection.getresponse().status
-    finally:
-        connection.close()
+    """Запрос к OPA. Возвращает код ответа."""
+    return unix_http.request(OPA_SOCKET, method, path, json.dumps(body))[0]
 
 
 class TrustStub:

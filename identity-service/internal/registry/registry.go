@@ -1,0 +1,196 @@
+// Package registry ведёт реестр действующих сертификатов.
+//
+// Подписи CA недостаточно: брокер пускает только сертификаты из реестра. Поэтому отозвать
+// клиента можно сразу, не дожидаясь конца срока, а сертификат, выпущенный в обход реестра,
+// не действует совсем.
+package registry
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+)
+
+const stateVersion = 1
+
+// Ошибки, которые различает вызывающий.
+var (
+	ErrUnknown = errors.New("такого клиента нет в реестре")
+	ErrRevoked = errors.New("клиент отозван")
+	ErrExpired = errors.New("срок сертификата уже истёк")
+)
+
+// Registry - реестр. Одновременно им может пользоваться только одна горутина.
+type Registry struct {
+	// overlap - сколько после замены ещё принимается прежний сертификат. За это время
+	// клиент успевает переключиться на новый.
+	overlap time.Duration
+	clients map[string]*record
+}
+
+type record struct {
+	// Certificates: номер сертификата и до какого времени он принимается, Unix-время.
+	Certificates map[string]int64 `json:"certificates"`
+	// Current - номер последнего выпущенного сертификата.
+	Current    string      `json:"current"`
+	Revocation *Revocation `json:"revocation,omitempty"`
+}
+
+// Revocation - отзыв клиента.
+type Revocation struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+}
+
+// New создаёт пустой реестр.
+func New(overlap time.Duration) *Registry {
+	return &Registry{overlap: overlap, clients: map[string]*record{}}
+}
+
+// Enroll добавляет новый сертификат. Прежние сертификаты клиента действуют ещё overlap.
+// Отозванного клиента не возвращает: для этого нужен Restore.
+func (r *Registry) Enroll(certificate Certificate, now time.Time) error {
+	if !now.Before(certificate.NotAfter) {
+		return ErrExpired
+	}
+	c, ok := r.clients[certificate.Client]
+	if !ok {
+		c = &record{Certificates: map[string]int64{}}
+		r.clients[certificate.Client] = c
+	}
+	if c.Revocation != nil {
+		return ErrRevoked
+	}
+	if c.Current == certificate.Serial { // тот же сертификат регистрируют повторно
+		return nil
+	}
+	deadline := now.Add(r.overlap).Unix()
+	for serial, until := range c.Certificates {
+		if c.Certificates[serial] = min(until, deadline); c.Certificates[serial] <= now.Unix() {
+			delete(c.Certificates, serial)
+		}
+	}
+	c.Certificates[certificate.Serial] = certificate.NotAfter.Unix()
+	c.Current = certificate.Serial
+	return nil
+}
+
+// Restore возвращает клиента после отзыва. Действует только новый сертификат: прежние могли
+// быть украдены.
+func (r *Registry) Restore(certificate Certificate, now time.Time) error {
+	if !now.Before(certificate.NotAfter) {
+		return ErrExpired
+	}
+	if c, ok := r.clients[certificate.Client]; ok && c.Revocation != nil {
+		if _, old := c.Certificates[certificate.Serial]; old {
+			return fmt.Errorf("%w: этот сертификат выпущен до отзыва, нужен новый", ErrRevoked)
+		}
+	}
+	r.clients[certificate.Client] = &record{
+		Certificates: map[string]int64{certificate.Serial: certificate.NotAfter.Unix()},
+		Current:      certificate.Serial,
+	}
+	return nil
+}
+
+// Revoke отзывает клиента вместе со всеми его сертификатами. Неизвестное имя - ошибка:
+// при опечатке оператор должен узнать, что никого не отозвал.
+func (r *Registry) Revoke(client, reason string, now time.Time) error {
+	c, ok := r.clients[client]
+	if !ok {
+		return ErrUnknown
+	}
+	if c.Revocation == nil { // важны время и причина первого отзыва
+		c.Revocation = &Revocation{At: now, Reason: reason}
+	}
+	return nil
+}
+
+// Prune забывает клиентов, у которых истекли все сертификаты. Отозванных помнит всегда.
+func (r *Registry) Prune(now time.Time) {
+	maps.DeleteFunc(r.clients, func(_ string, c *record) bool {
+		for _, until := range c.Certificates {
+			if now.Unix() < until {
+				return false
+			}
+		}
+		return c.Revocation == nil
+	})
+}
+
+// Access - то, что видит политика: data.identity.clients.
+type Access struct {
+	Revoked      bool             `json:"revoked"`
+	Certificates map[string]int64 `json:"certificates"`
+}
+
+// Access возвращает данные для политики.
+func (r *Registry) Access() map[string]Access {
+	access := make(map[string]Access, len(r.clients))
+	for id, c := range r.clients {
+		access[id] = Access{Revoked: c.Revocation != nil, Certificates: maps.Clone(c.Certificates)}
+	}
+	return access
+}
+
+// State - состояние клиента для оператора.
+type State struct {
+	Client     string      `json:"client"`
+	Serial     string      `json:"serial"`
+	ExpiresAt  time.Time   `json:"expires_at"`
+	Replaced   int         `json:"replaced"` // сколько прежних сертификатов ещё принимается
+	Revocation *Revocation `json:"revocation,omitempty"`
+}
+
+// Snapshot возвращает состояние всех клиентов по алфавиту.
+func (r *Registry) Snapshot(now time.Time) []State {
+	states := make([]State, 0, len(r.clients))
+	for id, c := range r.clients {
+		state := State{Client: id, Serial: c.Current, ExpiresAt: time.Unix(c.Certificates[c.Current], 0).UTC()}
+		if c.Revocation != nil {
+			revocation := *c.Revocation
+			state.Revocation = &revocation
+		}
+		for serial, until := range c.Certificates {
+			if serial != c.Current && now.Unix() < until {
+				state.Replaced++
+			}
+		}
+		states = append(states, state)
+	}
+	slices.SortFunc(states, func(a, b State) int { return cmp.Compare(a.Client, b.Client) })
+	return states
+}
+
+// Saved - реестр для хранения между запусками.
+type Saved struct {
+	Version int               `json:"version"`
+	Clients map[string]record `json:"clients"`
+}
+
+// Save возвращает копию реестра.
+func (r *Registry) Save() Saved {
+	saved := Saved{Version: stateVersion, Clients: make(map[string]record, len(r.clients))}
+	for id, c := range r.clients {
+		saved.Clients[id] = record{Certificates: maps.Clone(c.Certificates), Current: c.Current, Revocation: c.Revocation}
+	}
+	return saved
+}
+
+// Load восстанавливает реестр. Испорченный не принимает: в нём могли пропасть отзывы.
+func Load(saved Saved, overlap time.Duration) (*Registry, error) {
+	if saved.Version != stateVersion {
+		return nil, fmt.Errorf("неизвестная версия реестра %d", saved.Version)
+	}
+	r := New(overlap)
+	for id, c := range saved.Clients {
+		if _, ok := c.Certificates[c.Current]; id == "" || !ok {
+			return nil, fmt.Errorf("клиент %q: нет действующего сертификата", id)
+		}
+		r.clients[id] = &record{Certificates: c.Certificates, Current: c.Current, Revocation: c.Revocation}
+	}
+	return r, nil
+}

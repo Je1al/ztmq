@@ -4,12 +4,11 @@
 У каждого теста своё устройство, перед тестом его доверие сбрасывается. Запуск: make test
 """
 
-import http.client
 import json
-import socket
 import time
 import unittest
 
+import unix_http
 from client import Refused
 from console import Operator
 from test_access import CA, CERTS, HOST, device
@@ -20,15 +19,8 @@ QUARANTINE = 50
 
 
 def trust_request(method, path):
-    """Запрос к trust-сервису через Unix-сокет. Возвращает тело ответа."""
-    connection = http.client.HTTPConnection("trust", timeout=5)
-    connection.sock = socket.socket(socket.AF_UNIX)
-    connection.sock.connect(CONTROL_SOCKET)
-    try:
-        connection.request(method, path)
-        return connection.getresponse().read()
-    finally:
-        connection.close()
+    """Запрос к trust-сервису. Возвращает тело ответа."""
+    return unix_http.request(CONTROL_SOCKET, method, path)[1]
 
 
 def trust_status():

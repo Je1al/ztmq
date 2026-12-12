@@ -3,15 +3,13 @@
 Правила доступа на Rego для Open Policy Agent. Запрещено всё, что не разрешено явно.
 
 Политику применяет [плагин брокера](../broker-plugin/README.md): он спрашивает OPA о каждой
-операции. После изменения правил перезапустите OPA:
-
-```bash
-docker compose -f deploy/compose.yaml restart opa
-```
+операции. OPA читает правила при запуске. После их изменения нужен `make up`: он заметит
+новую версию и перезапустит OPA.
 
 ## Что разрешено
 
-Клиенту с правильным именем и действующим сертификатом, в зависимости от роли:
+Клиенту с правильным именем и действующим сертификатом из
+[реестра](../identity-service/README.md), в зависимости от роли:
 
 | Роль | Действие | Топик |
 |---|---|---|
@@ -39,18 +37,20 @@ docker compose -f deploy/compose.yaml restart opa
 {
   "action": "publish",
   "topic": "devices/device-001/telemetry",
-  "client": {"id": "device-001", "role": "device", "cert_not_after": 1797119000}
+  "client": {"id": "device-001", "role": "device", "cert_serial": "a257fe...", "cert_not_after": 1797119000}
 }
 ```
 
 Все данные о клиенте взяты из проверенного сертификата: `id` это CN, `role` это OU,
-`cert_not_after` конец срока (Unix-время, секунды). Ответ, правило `ztmq.authz.decision`:
+`cert_serial` номер, `cert_not_after` конец срока (Unix-время, секунды). Ответ, правило `ztmq.authz.decision`:
 
 ```json
 {"allow": true, "reason": "allowed"}
 ```
 
-Причины отказа: `invalid_client_id`, `certificate_expired`, `topic_not_permitted`, `low_trust`, `trust_unknown`.
+Причины отказа: `invalid_client_id`, `certificate_expired`, `registry_unknown`,
+`certificate_revoked`, `certificate_not_registered`, `topic_not_permitted`, `trust_unknown`,
+`low_trust`.
 
 ## Файлы
 

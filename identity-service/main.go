@@ -1,0 +1,206 @@
+// Identity-сервис ведёт реестр действующих сертификатов и отзывает их.
+//
+//	identity-service                      запустить сервис
+//	identity-service status               показать реестр
+//	identity-service health               код выхода 0, если сервис работает
+//	identity-service enroll [--restore]   зарегистрировать сертификаты из стандартного ввода (PEM)
+//	identity-service revoke ID [причина]  отозвать клиента вместе со всеми сертификатами
+//
+// Переменная IDENTITY_OVERLAP задаёт, сколько после замены ещё принимается прежний
+// сертификат (по умолчанию 10m).
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/Je1al/ztmq/identity-service/internal/registry"
+	"github.com/Je1al/ztmq/identity-service/internal/service"
+)
+
+const (
+	controlSocket  = "/run/identity/control.sock"
+	opaSocket      = "/run/opa/opa.sock"
+	registryFile   = "/var/lib/identity/registry.json"
+	defaultOverlap = 10 * time.Minute
+	maxOverlap     = 24 * time.Hour
+)
+
+func main() {
+	command, args := "serve", []string(nil)
+	if len(os.Args) > 1 {
+		command, args = os.Args[1], os.Args[2:]
+	}
+	var err error
+	switch command {
+	case "serve":
+		err = serve()
+	case "status":
+		err = printStatus()
+	case "health":
+		_, err = call(http.MethodGet, "/clients", nil)
+	case "enroll":
+		err = enroll(args)
+	case "revoke":
+		err = revoke(args)
+	default:
+		err = fmt.Errorf("неизвестная команда %q, есть serve, status, health, enroll и revoke", command)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func serve() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
+
+	overlap := defaultOverlap
+	if value := os.Getenv("IDENTITY_OVERLAP"); value != "" {
+		var err error
+		if overlap, err = time.ParseDuration(value); err != nil || overlap < 0 || overlap > maxOverlap {
+			return fmt.Errorf("IDENTITY_OVERLAP: нужна длительность до 24h, например 10m, а не %q", value)
+		}
+	}
+
+	store := service.Store{Path: registryFile}
+	r, err := store.Load(overlap)
+	if err != nil {
+		return err
+	}
+	// Проверяем запись сразу: без неё отзыв пропал бы при первом же перезапуске.
+	if err := store.Save(r.Save()); err != nil {
+		return fmt.Errorf("реестр нельзя сохранить: %w", err)
+	}
+
+	// После аварийной остановки файл сокета остаётся и мешает открыть новый. Доступен сокет
+	// только владельцу: через него можно зарегистрировать любой сертификат.
+	syscall.Umask(0o077)
+	if err := os.Remove(controlSocket); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	control, err := net.Listen("unix", controlSocket)
+	if err != nil {
+		return err
+	}
+
+	s := service.New(r, store, service.NewOPA(opaSocket), log)
+	log.Info("identity-сервис запущен", "clients", len(r.Access()), "overlap", overlap)
+
+	// Если остановилась одна часть, останавливаем и вторую: половина сервиса хуже, чем ничего.
+	done := make(chan error)
+	go func() { done <- s.ServeControl(ctx, control) }()
+	go func() { done <- s.KeepPublishing(ctx) }()
+	err = <-done
+	stop()
+	return errors.Join(err, <-done)
+}
+
+// call обращается к работающему сервису. Ответ с ошибкой возвращает как ошибку.
+func call(method, path string, body io.Reader) ([]byte, error) {
+	client := http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", controlSocket)
+		}},
+	}
+	request, err := http.NewRequest(method, "http://identity"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	if err == nil && response.StatusCode >= 300 {
+		err = errors.New(strings.TrimSpace(string(data)))
+	}
+	return data, err
+}
+
+func enroll(args []string) error {
+	path, restore := "/certificates", false
+	switch {
+	case len(args) == 1 && args[0] == "--restore":
+		path, restore = path+"?restore=1", true
+	case len(args) > 0:
+		return errors.New("использование: identity-service enroll [--restore] < сертификаты.pem")
+	}
+	data, err := call(http.MethodPost, path, os.Stdin)
+	if err != nil {
+		return err
+	}
+	var results []service.Enrolled
+	if err := json.Unmarshal(data, &results); err != nil {
+		return err
+	}
+	failed := false
+	for _, r := range results {
+		if r.Error != "" {
+			fmt.Printf("%s: не зарегистрирован, %s\n", r.Client, r.Error)
+			failed = true
+		}
+	}
+	fmt.Printf("В реестре обработано сертификатов: %d\n", len(results))
+	// Отозванные клиенты при обычном выпуске - не ошибка, они и должны остаться отозванными.
+	if failed && restore {
+		return errors.New("вернуть удалось не всех")
+	}
+	return nil
+}
+
+func revoke(args []string) error {
+	if len(args) == 0 {
+		return errors.New("укажите клиента: identity-service revoke device-001 [причина]")
+	}
+	id, reason := args[0], strings.Join(args[1:], " ")
+	if _, err := call(http.MethodPost, "/clients/"+url.PathEscape(id)+"/revocation", strings.NewReader(reason)); err != nil {
+		return fmt.Errorf("%s: %w", id, err)
+	}
+	fmt.Printf("%s: отозван, все его сертификаты больше не действуют\n", id)
+	return nil
+}
+
+func printStatus() error {
+	data, err := call(http.MethodGet, "/clients", nil)
+	if err != nil {
+		return err
+	}
+	var states []registry.State
+	if err := json.Unmarshal(data, &states); err != nil {
+		return err
+	}
+	table := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "КЛИЕНТ\tСОСТОЯНИЕ\tСЕРТИФИКАТ\tДЕЙСТВУЕТ ДО (UTC)\tПРЕЖНИХ ЕЩЁ ПРИНИМАЕТСЯ")
+	for _, c := range states {
+		status := "действует"
+		if !time.Now().Before(c.ExpiresAt) {
+			status = "срок истёк"
+		}
+		if c.Revocation != nil {
+			status = "ОТОЗВАН " + c.Revocation.At.UTC().Format(time.DateTime)
+			if c.Revocation.Reason != "" {
+				status += ": " + c.Revocation.Reason
+			}
+		}
+		fmt.Fprintf(table, "%s\t%s\t%.12s\t%s\t%d\n", c.Client, status, c.Serial, c.ExpiresAt.Format(time.DateTime), c.Replaced)
+	}
+	return table.Flush()
+}

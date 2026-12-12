@@ -9,7 +9,7 @@ now := 1800000000
 request_as(id, role, action, topic) := {
 	"action": action,
 	"topic": topic,
-	"client": {"id": id, "role": role, "cert_not_after": now + 3600},
+	"client": {"id": id, "role": role, "cert_serial": "aa01", "cert_not_after": now + 3600},
 }
 
 request(action, topic) := request_as("device-001", "device", action, topic)
@@ -19,11 +19,19 @@ operator_request(action, topic) := request_as("operator-1", "operator", action, 
 # Доверие в тестах по умолчанию полное: проверяем остальные правила, не завися от него.
 trusted := {"updated_at": now, "scores": {"device-001": 100}}
 
+# Сертификаты всех, кто участвует в тестах, есть в реестре.
+registry := {"clients": {id: {"revoked": false, "certificates": {"aa01": now + 3600}} |
+	some id in ["device-001", "operator-1"]
+}}
+
 decide(req) := decide_with(req, trusted)
 
-decide_with(req, trust) := result if {
+decide_with(req, trust) := decide_in(req, trust, registry)
+
+decide_in(req, trust, identity) := result if {
 	result := authz.decision with input as req
 		with data.trust as trust
+		with data.identity as identity
 		with time.now_ns as now * 1000000000
 }
 
@@ -105,6 +113,72 @@ test_unknown_role_denied if {
 			}
 		}
 	}
+}
+
+# --- Реестр сертификатов ---
+
+telemetry := request("publish", "devices/device-001/telemetry")
+
+command := operator_request("publish", "devices/device-001/commands")
+
+record(id, value) := {"clients": {id: value}}
+
+test_revoked_certificate_denied if {
+	every item in [["device-001", telemetry], ["operator-1", command]] {
+		revoked := record(item[0], {"revoked": true, "certificates": {"aa01": now + 3600}})
+		decide_in(item[1], trusted, revoked) == denied("certificate_revoked")
+	}
+}
+
+# Подпись нашего CA есть, но в реестр сертификат не попал: выпущен или продлён в обход.
+test_unregistered_certificate_denied if {
+	records := [
+		{"clients": {}},
+		record("device-002", {"revoked": false, "certificates": {"aa01": now + 3600}}),
+		record("device-001", {"revoked": false, "certificates": {}}),
+		record("device-001", {"revoked": false, "certificates": {"bb02": now + 3600}}),
+	]
+	every identity in records {
+		decide_in(telemetry, trusted, identity) == denied("certificate_not_registered")
+	}
+}
+
+# Устройство уже получило новый сертификат bb02, старый aa01 доживает последние минуты.
+replaced(until) := record("device-001", {"revoked": false, "certificates": {"aa01": until, "bb02": now + 3600}})
+
+test_replaced_certificate_works_until_deadline if {
+	decide_in(telemetry, trusted, replaced(now + 1)) == allowed
+	decide_in(telemetry, trusted, replaced(now)) == denied("certificate_not_registered")
+}
+
+# OPA только что запустилась, реестра ещё нет. Кто отозван, неизвестно.
+test_unknown_registry_denied if {
+	every identity in [{}, null, {"clients": null}, {"clients": []}] {
+		decide_in(telemetry, trusted, identity) == denied("registry_unknown")
+		decide_in(command, trusted, identity) == denied("registry_unknown")
+	}
+}
+
+test_malformed_record_denied if {
+	values := [
+		null,
+		{},
+		{"certificates": {"aa01": now + 3600}},
+		{"revoked": "false", "certificates": {"aa01": now + 3600}},
+		{"revoked": null, "certificates": {"aa01": now + 3600}},
+		{"revoked": false},
+		{"revoked": false, "certificates": {"aa01": "9999999999"}},
+		{"revoked": false, "certificates": {"aa01": true}},
+		{"revoked": false, "certificates": ["aa01"]},
+	]
+	every value in values {
+		not decide_in(telemetry, trusted, record("device-001", value)).allow
+	}
+}
+
+# Реестр только отнимает права, но не добавляет.
+test_registry_does_not_grant_topics if {
+	decide(request("publish", "devices/device-002/telemetry")) == denied("topic_not_permitted")
 }
 
 # --- Доверие ---
@@ -261,7 +335,7 @@ test_invalid_client_id_denied if {
 with_expiry(not_after) := {
 	"action": "publish",
 	"topic": "devices/device-001/telemetry",
-	"client": {"id": "device-001", "role": "device", "cert_not_after": not_after},
+	"client": {"id": "device-001", "role": "device", "cert_serial": "aa01", "cert_not_after": not_after},
 }
 
 test_certificate_valid_until_last_second if {
@@ -289,7 +363,7 @@ test_empty_request_denied if {
 
 test_missing_fields_denied if {
 	full := request("publish", "devices/device-001/telemetry")
-	every path in ["/action", "/topic", "/client", "/client/id", "/client/role", "/client/cert_not_after"] {
+	every path in ["/action", "/topic", "/client", "/client/id", "/client/role", "/client/cert_serial", "/client/cert_not_after"] {
 		req := json.patch(full, [{"op": "remove", "path": path}])
 		not decide(req).allow
 	}
