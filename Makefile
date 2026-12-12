@@ -63,5 +63,6 @@ test: test-policy up test-faults ## Запустить всё и провери�
 	@$(COMPOSE) exec -T step-ca test ! -e /home/step/secrets/root_ca_key \
 	  && echo "  ok    корневой ключ недоступен работающему CA"
 	@bash deploy/broker/test-broker.sh $(firstword $(DEVICES))
+	$(COMPOSE) build emulator
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-test-certs.sh $(firstword $(DEVICES))
-	$(COMPOSE) run --rm --build -e DEVICE_ID=$(firstword $(DEVICES)) emulator -m unittest -v test_access test_topics
+	$(COMPOSE) run --rm -e DEVICE_ID=$(firstword $(DEVICES)) emulator -m unittest -v test_expiry test_access test_topics
