@@ -10,12 +10,14 @@
  * Настройки в mosquitto.conf:
  *   plugin_opt_opa_socket   путь к Unix-сокету OPA (обязательно)
  *   plugin_opt_timeout_ms   сколько ждать ответа, по умолчанию 200 мс
+ *   plugin_opt_retry_ms     сколько не обращаться к OPA после таймаута, по умолчанию 1000 мс
  *
  * Брокер работает в одном потоке, поэтому общее состояние ниже не требует блокировок.
  */
 #define _DEFAULT_SOURCE /* timegm */
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -30,12 +32,14 @@
 
 #define DEFAULT_TIMEOUT_MS 200
 #define MAX_TIMEOUT_MS 5000
+#define DEFAULT_RETRY_MS 1000
+#define MAX_RETRY_MS 60000
 
 /* Решение OPA занимает около 60 байт. Больше этого не читаем. */
 #define MAX_RESPONSE 4096
 
 struct response {
-	char data[MAX_RESPONSE];
+	char data[MAX_RESPONSE + 1]; /* место для завершающего нуля */
 	size_t length;
 };
 
@@ -50,6 +54,21 @@ struct identity {
 static mosquitto_plugin_id_t *plugin_id;
 static CURL *http;
 static struct curl_slist *http_headers;
+
+/*
+ * Предохранитель. Пока плагин ждёт зависшую OPA, брокер не обслуживает никого. Поэтому
+ * после таймаута отказываем сразу, не спрашивая OPA, пока не пройдёт retry_ms.
+ */
+static int64_t retry_ms = DEFAULT_RETRY_MS;
+static int64_t paused_until;
+
+/* Часы, которые не прыгают при переводе системного времени. */
+static int64_t now_ms(void)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
 
 /* Имя операции для запроса к политике. NULL, если операция неизвестна. */
 static const char *action_name(int access)
@@ -141,7 +160,7 @@ static size_t on_response(char *chunk, size_t size, size_t count, void *userdata
 	struct response *response = userdata;
 	size_t length = size * count;
 
-	if (length > sizeof(response->data) - response->length) {
+	if (length > MAX_RESPONSE - response->length) {
 		return 0;
 	}
 	memcpy(response->data + response->length, chunk, length);
@@ -162,6 +181,9 @@ static bool ask_opa(const char *request, struct response *response, const char *
 	/* Запрос скоро освободят, указатель на него хранить нельзя. */
 	curl_easy_setopt(http, CURLOPT_POSTFIELDS, NULL);
 
+	if (rc == CURLE_OPERATION_TIMEDOUT) {
+		paused_until = now_ms() + retry_ms;
+	}
 	if (rc != CURLE_OK) {
 		*error = curl_easy_strerror(rc);
 		return false;
@@ -193,6 +215,11 @@ static bool decide(const struct mosquitto_evt_acl_check *operation, const char *
 		return false;
 	}
 
+	if (now_ms() < paused_until) {
+		*reason = "opa_paused";
+		return false;
+	}
+
 	char *request = build_request(id, &identity, action, operation->topic);
 	if (request == NULL) {
 		*reason = "out_of_memory";
@@ -208,7 +235,9 @@ static bool decide(const struct mosquitto_evt_acl_check *operation, const char *
 		return false;
 	}
 
-	*answer = cJSON_ParseWithLength(response.data, response.length);
+	/* true в конце: после JSON не должно быть ничего лишнего, иначе ответ испорчен. */
+	response.data[response.length] = '\0';
+	*answer = cJSON_ParseWithLengthOpts(response.data, response.length + 1, NULL, true);
 	const cJSON *result = cJSON_GetObjectItemCaseSensitive(*answer, "result");
 	const cJSON *allow = cJSON_GetObjectItemCaseSensitive(result, "allow");
 	const cJSON *why = cJSON_GetObjectItemCaseSensitive(result, "reason");
@@ -277,22 +306,36 @@ static void http_close(void)
 	http_headers = NULL;
 }
 
-/* Читает настройки. false, если сокет не указан или таймаут неверный. */
+/* Читает число миллисекунд от 1 до max. Ноль нельзя: для libcurl он значит «ждать вечно». */
+static bool read_ms(const struct mosquitto_opt *option, long max, long *value)
+{
+	char *end;
+
+	*value = strtol(option->value, &end, 10);
+	if (end == option->value || *end != '\0' || *value < 1 || *value > max) {
+		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "%s must be 1..%ld", option->key, max);
+		return false;
+	}
+	return true;
+}
+
+/* Читает настройки. false, если сокет не указан или значение неверное. */
 static bool read_options(const struct mosquitto_opt *options, int count,
 		const char **socket_path, long *timeout_ms)
 {
 	*socket_path = NULL;
 	*timeout_ms = DEFAULT_TIMEOUT_MS;
+	long retry = DEFAULT_RETRY_MS;
 
 	for (int i = 0; i < count; i++) {
 		if (strcmp(options[i].key, "opa_socket") == 0) {
 			*socket_path = options[i].value;
 		} else if (strcmp(options[i].key, "timeout_ms") == 0) {
-			char *end;
-			*timeout_ms = strtol(options[i].value, &end, 10);
-			/* В libcurl 0 означает «ждать вечно», это остановило бы весь брокер. */
-			if (*end != '\0' || *timeout_ms < 1 || *timeout_ms > MAX_TIMEOUT_MS) {
-				mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "timeout_ms must be 1..%d", MAX_TIMEOUT_MS);
+			if (!read_ms(&options[i], MAX_TIMEOUT_MS, timeout_ms)) {
+				return false;
+			}
+		} else if (strcmp(options[i].key, "retry_ms") == 0) {
+			if (!read_ms(&options[i], MAX_RETRY_MS, &retry)) {
 				return false;
 			}
 		} else {
@@ -304,6 +347,7 @@ static bool read_options(const struct mosquitto_opt *options, int count,
 		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "plugin_opt_opa_socket is required");
 		return false;
 	}
+	retry_ms = retry;
 	return true;
 }
 
@@ -341,8 +385,8 @@ int mosquitto_plugin_init(mosquitto_plugin_id_t *identifier, void **userdata,
 		http_close();
 		return rc;
 	}
-	mosquitto_log_printf(MOSQ_LOG_NOTICE, LOG_PREFIX "loaded, OPA at %s, timeout %ld ms",
-			socket_path, timeout_ms);
+	mosquitto_log_printf(MOSQ_LOG_NOTICE, LOG_PREFIX "loaded, OPA at %s, timeout %ld ms, retry after %lld ms",
+			socket_path, timeout_ms, (long long)retry_ms);
 	return MOSQ_ERR_SUCCESS;
 }
 

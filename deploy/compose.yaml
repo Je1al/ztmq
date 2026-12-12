@@ -122,6 +122,29 @@ services:
       - opa-socket:/run/opa
     networks: [mqtt]
 
+  # Такой же брокер для тестов сбоев, но настоящей OPA у него нет: make test-faults
+  mosquitto-faults:
+    extends: mosquitto
+    profiles: [faults]
+    depends_on: !reset {}
+    restart: "no"
+    ports: !reset []
+    volumes:
+      - fault-socket:/run/opa
+
+  # Тесты сбоев. Внутри запускают поддельную OPA на сокете брокера. Сеть у них общая
+  # с брокером, поэтому он доступен как localhost: это имя есть в его сертификате.
+  fault-test:
+    extends: emulator
+    profiles: [faults]
+    networks: !reset []
+    network_mode: service:mosquitto-faults
+    environment:
+      BROKER_HOST: localhost
+    command: ["-m", "unittest", "-v", "test_faults"]
+    volumes:
+      - fault-socket:/run/opa
+
   # Клиент для проверок: make test
   mqtt-client:
     image: *mosquitto-image
@@ -167,7 +190,9 @@ volumes:
   ca-root-offline: # ключ корневого CA; работающему step-ca недоступен
   pki-issuer: # корневой сертификат и пароли провижинеров, но не ключи CA
   opa-socket: # сокет OPA, только в памяти
-    driver_opts:
+    driver_opts: &in-memory
       type: tmpfs
       device: tmpfs
       o: mode=1777,size=1m
+  fault-socket: # сокет поддельной OPA для тестов сбоев
+    driver_opts: *in-memory
