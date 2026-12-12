@@ -1,6 +1,14 @@
 # Брокеры для замеров: make bench. Тот же образ и тот же mosquitto.conf, что у основного
 # брокера, отличается только проверка доступа к топикам. Пути считаются от папки deploy/.
 services:
+  # Предельная нагрузка для trust-сервиса выглядит как флуд, и все устройства попали бы
+  # в карантин. Поэтому на время замера он работает как обычно, принимает и оценивает все
+  # события, но оценку вместо OPA пишет в пустой сокет. Состояние тоже отдельное.
+  trust:
+    volumes:
+      - fault-socket:/run/opa
+      - bench-trust-state:/var/lib/trust
+
   bench-mtls:
     extends: &broker
       file: compose.yaml
@@ -24,3 +32,6 @@ services:
       - /bin/sh
       - -c
       - sed '/^plugin/d' /etc/ztmq/mosquitto.conf > /tmp/mosquitto.conf && echo 'acl_file /etc/ztmq/static.acl' >> /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
+
+volumes:
+  bench-trust-state: # доверие устройств из замера, настоящее не затрагивается

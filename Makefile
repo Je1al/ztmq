@@ -103,9 +103,11 @@ bench: up ## Измерить цену проверки доступа, резу
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh $$(printf 'bench-%03d ' $$(seq 1 50))
 	$(COMPOSE_BENCH) up -d --wait bench-mtls bench-acl
 	@mkdir -p docs/measurements
-	$(COMPOSE) stop trust
-	$(COMPOSE_BENCH) run --rm -T access-check bench.py > docs/measurements/authz-raw.json
-	$(COMPOSE) up -d --wait trust
+	$(COMPOSE_BENCH) up -d --wait trust
+	@# Настоящий trust-сервис возвращаем в любом случае, даже если замер сорвался.
+	$(COMPOSE_BENCH) run --rm -T access-check bench.py > docs/measurements/authz-raw.json; code=$$?; \
+	  $(COMPOSE) exec -T trust /trust-service status | tail -1; \
+	  $(COMPOSE) up -d --wait trust; exit $$code
 	$(COMPOSE_BENCH) rm -sf bench-mtls bench-acl
 	$(COMPOSE) run --rm -T emulator bench_report.py < docs/measurements/authz-raw.json > docs/measurements/authz.md
 
