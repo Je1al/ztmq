@@ -122,6 +122,18 @@ services:
       - opa-socket:/run/opa
     networks: [mqtt]
 
+  # Проверки trust-сервиса: make test-trust. Зависимостей нет, поэтому сеть не нужна.
+  trust-test:
+    image: golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
+    profiles: [tools]
+    network_mode: none
+    working_dir: /src
+    environment:
+      DEVICES: ${TRUST_DEVICES:-}
+    volumes:
+      - ../trust-service:/src:ro
+      - go-cache:/root/.cache
+
   # Такой же брокер для тестов сбоев, но настоящей OPA у него нет: make test-faults
   mosquitto-faults:
     extends: mosquitto
@@ -189,6 +201,7 @@ volumes:
   ca-data: # промежуточный ключ CA, его пароль и база выпущенных сертификатов
   ca-root-offline: # ключ корневого CA; работающему step-ca недоступен
   pki-issuer: # корневой сертификат и пароли провижинеров, но не ключи CA
+  go-cache: # чтобы не пересобирать Go каждый раз
   opa-socket: # сокет OPA, только в памяти
     driver_opts: &in-memory
       type: tmpfs

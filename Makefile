@@ -15,10 +15,10 @@ export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-faults bench ca emulator watch command
+.PHONY: help up down certs test test-policy test-trust test-faults trust-false-positives bench ca emulator watch command
 
 help: ## Показать список команд
-	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: certs ## Выпустить свежие сертификаты, запустить CA и брокер
 	$(COMPOSE) up -d --wait --build mosquitto
@@ -53,13 +53,23 @@ test-policy: ## Проверить политику OPA
 	$(COMPOSE) run --rm policy-test test /policies
 	$(COMPOSE) run --rm policy-test test --coverage --threshold 100 --format json /policies > /dev/null
 
+test-trust: ## Проверить модель доверия
+	@$(COMPOSE) run --rm trust-test sh -c 'test -z "$$(gofmt -l .)" || { echo "нужен gofmt:"; gofmt -l .; exit 1; }'
+	$(COMPOSE) run --rm trust-test go vet ./...
+	$(COMPOSE) run --rm trust-test go test -cover ./...
+
+# Около минуты. Число устройств можно изменить: make trust-false-positives TRUST_DEVICES=500
+trust-false-positives: export TRUST_DEVICES ?= 3000
+trust-false-positives: ## Измерить ложные срабатывания модели доверия
+	$(COMPOSE) run --rm trust-test go test -v -run TestFalsePositiveRate ./internal/trust
+
 # Брокер для этих тестов отдельный. При ошибке он остаётся, чтобы посмотреть лог.
 test-faults: certs ## Проверить, что при сбоях OPA доступ закрыт
 	$(COMPOSE) up -d --wait --build mosquitto-faults
 	$(COMPOSE) run --rm --build fault-test
 	$(COMPOSE) rm -sf mosquitto-faults
 
-test: test-policy up test-faults ## Запустить всё и проверить: политика, сбои OPA, PKI, брокер, доступ
+test: test-policy test-trust up test-faults ## Запустить всё и проверить: политика, доверие, сбои OPA, PKI, доступ
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/test-pki.sh $(firstword $(DEVICES))
 	@$(COMPOSE) exec -T step-ca test ! -e /home/step/secrets/root_ca_key \
 	  && echo "  ok    корневой ключ недоступен работающему CA"
