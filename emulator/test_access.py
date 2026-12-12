@@ -46,17 +46,6 @@ class AccessTest(unittest.TestCase):
         self.addCleanup(client.close)
         client.publish({"temperature": 21.5})
 
-    def test_command_reaches_device(self):
-        received = []
-        client = device(OWN)
-        client.on_command = received.append
-        client.connect()
-        self.addCleanup(client.close)
-        client.publish({"led": "on"}, topic=client.commands_topic)
-        # Вторая публикация с подтверждением даёт первой время дойти обратно.
-        client.publish({"temperature": 21.5})
-        self.assertEqual(received, [b'{"led": "on"}'])
-
     def test_without_certificate_is_refused(self):
         self.assert_refused(device(), "certificate required")
 

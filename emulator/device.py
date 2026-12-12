@@ -6,6 +6,7 @@
 import argparse
 import json
 import logging
+import queue
 import random
 import signal
 import ssl
@@ -53,6 +54,8 @@ class Device:
         self._error = None
         self._socket_error = None
         self._publish_results = {}
+        self._subscribe_results = queue.Queue()
+        self._commands_mid = None
         self._client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2, client_id=device_id, protocol=mqtt.MQTTv5
         )
@@ -96,6 +99,16 @@ class Device:
         if reason.is_failure:
             raise Refused(f"публикация отклонена: {reason}")
 
+    def subscribe(self, topic, timeout=10):
+        """Подписывается на топик и ждёт ответа брокера. При отказе бросает Refused."""
+        self._client.subscribe(topic, qos=1)
+        try:
+            reason = self._subscribe_results.get(timeout=timeout)
+        except queue.Empty:
+            raise TimeoutError("брокер не ответил на подписку") from None
+        if reason.is_failure:
+            raise Refused(f"подписка отклонена: {reason}")
+
     def close(self):
         self._client.disconnect()
         self._client.loop_stop()
@@ -107,13 +120,16 @@ class Device:
             log.info("%s подключён к %s:%s", self.device_id, self.host, self.port)
             # Подписываемся здесь, чтобы подписка вернулась и после переподключения.
             if self.receive_commands:
-                client.subscribe(self.commands_topic, qos=1)
+                _, self._commands_mid = client.subscribe(self.commands_topic, qos=1)
             else:
                 self._ready.set()
         self._answered.set()
 
     def _on_subscribe(self, client, userdata, mid, reasons, properties):
-        if any(reason.is_failure for reason in reasons):
+        if mid != self._commands_mid:
+            self._subscribe_results.put(reasons[0])
+            return
+        if reasons[0].is_failure:
             self._error = f"подписка отклонена: {reasons[0]}"
         self._ready.set()
 

@@ -1,6 +1,7 @@
 # Развёртывание
 
-Docker Compose для разработки. В нём PKI на step-ca и брокер Mosquitto.
+Docker Compose для разработки. В нём PKI на step-ca, брокер Mosquitto с плагином авторизации
+и OPA.
 Kubernetes и GitOps запланированы позже.
 
 ## Команды
@@ -14,7 +15,6 @@ Kubernetes и GitOps запланированы позже.
 | `make certs DEVICES="device-001 sensor-7"` | То же для своего списка устройств |
 | `make test` | Проверяет политику, запускает всё и проверяет PKI, брокер и доступ устройств |
 | `make test-policy` | Проверяет только политику OPA |
-| `make test-plugin` | Собирает плагин авторизации и проверяет его на отдельном брокере |
 | `make emulator ID=device-002` | Запускает эмулятор устройства |
 | `make down` | Останавливает контейнеры, CA сохраняется |
 
@@ -33,7 +33,8 @@ docker compose -f deploy/compose.yaml run --rm mqtt-client \
   -t devices/device-001/telemetry -m '{"temp": 21.5}'
 ```
 
-Имя пользователя и client ID брокер берёт из сертификата. Лог подключений:
+Имя пользователя и client ID брокер берёт из сертификата. Доступ к топикам решает OPA,
+её спрашивает [плагин](../broker-plugin/README.md). Лог подключений:
 
 ```bash
 docker compose -f deploy/compose.yaml logs -f mosquitto

@@ -14,11 +14,11 @@ client()  { compose run --rm -T mqtt-client "$@" 2>&1 </dev/null; }
 ok()      { echo "  ok    $1"; }
 fail()    { echo "  FAIL  $1"; echo "$out"; failed=1; }
 
-# Клиент подписывается на топик, публикует в него и ждёт своё же сообщение.
-request=(-h mosquitto -p 8883 -W 5 -t "$topic" -e "$topic" -m hello)
-roundtrip() { client timeout 10 mosquitto_rr "${request[@]}" "$@"; }
+# Клиент публикует телеметрию. При успехе mosquitto_pub ничего не выводит.
+request=(-h mosquitto -p 8883 -V 5 -q 1 -t "$topic" -m hello)
+publish() { client timeout 10 mosquitto_pub "${request[@]}" "$@"; }
 # То же, но клиенту запрещено всё новее TLS 1.2.
-roundtrip_tls12() { client env OPENSSL_CONF=/tests/tls12.cnf timeout 10 mosquitto_rr "${request[@]}" "$@"; }
+publish_tls12() { client env OPENSSL_CONF=/tests/tls12.cnf timeout 10 mosquitto_pub "${request[@]}" "$@"; }
 
 # mark запоминает конец лога, new_log показывает строки после него.
 mark()    { seen=$(compose logs --no-log-prefix mosquitto | wc -l); }
@@ -55,12 +55,11 @@ server=(--cert /certs/broker/tls.crt --key /certs/broker/tls.key)
 
 echo "Брокер: доступ по сертификату"
 mark
-out=$(roundtrip "${ca[@]}" "${own[@]}")
-if [ "$out" = hello ]; then ok "устройство публикует и получает сообщение"; else fail "устройство публикует и получает сообщение"; fi
+if out=$(publish "${ca[@]}" "${own[@]}") && [ -z "$out" ]; then ok "устройство публикует телеметрию"; else fail "устройство публикует телеметрию"; fi
 if log_has "negotiated TLSv1.3"; then ok "соединение по TLS 1.3"; else fail "соединение по TLS 1.3"; fi
 
 mark
-roundtrip "${ca[@]}" "${own[@]}" -u impostor -i impostor >/dev/null
+publish "${ca[@]}" "${own[@]}" -u impostor -i impostor >/dev/null
 if log_has "as $device (" && ! grep -q impostor <<<"$out"; then
   ok "имя берётся из сертификата, а не из слов клиента"
 else
@@ -68,10 +67,10 @@ else
 fi
 
 echo "Брокер: отказы"
-rejected "без сертификата" "peer did not return a certificate" roundtrip "${ca[@]}"
-rejected "с сертификатом сервера вместо клиентского" "certificate verify failed" roundtrip "${ca[@]}" "${server[@]}"
-rejected "без TLS" "disconnected: Protocol error" roundtrip
-rejected "по устаревшему TLS 1.2" "unsupported protocol" roundtrip_tls12 "${ca[@]}" "${own[@]}"
+rejected "без сертификата" "peer did not return a certificate" publish "${ca[@]}"
+rejected "с сертификатом сервера вместо клиентского" "certificate verify failed" publish "${ca[@]}" "${server[@]}"
+rejected "без TLS" "disconnected: Protocol error" publish
+rejected "по устаревшему TLS 1.2" "unsupported protocol" publish_tls12 "${ca[@]}" "${own[@]}"
 
 if out=$(client sh -c 'nc -z -w 3 mosquitto 8883 && ! nc -z -w 3 mosquitto 1883'); then
   ok "порт 1883 без шифрования закрыт"

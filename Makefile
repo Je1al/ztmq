@@ -10,16 +10,16 @@ export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-plugin ca emulator
+.PHONY: help up down certs test test-policy ca emulator
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 up: certs ## Выпустить свежие сертификаты, запустить CA и брокер
-	$(COMPOSE) up -d --wait mosquitto
+	$(COMPOSE) up -d --wait --build mosquitto
 
 down: ## Остановить всё, CA и сертификаты сохраняются
-	$(COMPOSE) --profile tools --profile plugin down
+	$(COMPOSE) --profile tools down
 
 ca: # Только CA, при первом запуске он создаётся
 	$(COMPOSE) up -d --wait step-ca
@@ -36,22 +36,15 @@ emulator: ## Запустить эмулятор: make emulator ID=device-002, �
 
 # Строгая проверка, единый формат, тесты и 100% покрытие. Docker нужен, брокер и CA нет.
 test-policy: ## Проверить политику OPA
-	$(COMPOSE) run --rm opa check --strict /policies
-	$(COMPOSE) run --rm opa fmt --diff --fail /policies
-	$(COMPOSE) run --rm opa test /policies
-	$(COMPOSE) run --rm opa test --coverage --threshold 100 --format json /policies > /dev/null
+	$(COMPOSE) run --rm policy-test check --strict /policies
+	$(COMPOSE) run --rm policy-test fmt --diff --fail /policies
+	$(COMPOSE) run --rm policy-test test /policies
+	$(COMPOSE) run --rm policy-test test --coverage --threshold 100 --format json /policies > /dev/null
 
-# Брокер с плагином после проверки удаляем, при ошибке он остаётся, чтобы посмотреть лог.
-test-plugin: certs ## Собрать плагин авторизации и проверить его
-	$(COMPOSE) up -d --wait --build mosquitto-plugin
-	$(COMPOSE) run --rm --build -e DEVICE_ID=$(firstword $(DEVICES)) plugin-test
-	$(COMPOSE) logs --no-log-prefix mosquitto-plugin | grep ztmq-authz
-	$(COMPOSE) rm -sf mosquitto-plugin
-
-test: test-policy up test-plugin ## Запустить всё и проверить: политика, PKI, брокер, доступ, плагин
+test: test-policy up ## Запустить всё и проверить: политика, PKI, брокер, доступ к топикам
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/test-pki.sh $(firstword $(DEVICES))
 	@$(COMPOSE) exec -T step-ca test ! -e /home/step/secrets/root_ca_key \
 	  && echo "  ok    корневой ключ недоступен работающему CA"
 	@bash deploy/broker/test-broker.sh $(firstword $(DEVICES))
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-test-certs.sh $(firstword $(DEVICES))
-	$(COMPOSE) run --rm --build -e DEVICE_ID=$(firstword $(DEVICES)) emulator test_access.py
+	$(COMPOSE) run --rm --build -e DEVICE_ID=$(firstword $(DEVICES)) emulator -m unittest -v test_access test_topics

@@ -3,6 +3,7 @@ name: ztmq
 # Один образ на все роли PKI: в нём есть и сервер step-ca, и клиент step.
 x-step-image: &step-image smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
 x-mosquitto-image: &mosquitto-image eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+x-opa-image: &opa-image openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3
 
 services:
   # Одноразовая задача: при первом запуске создаёт CA, при следующих ничего не делает.
@@ -58,9 +59,46 @@ services:
       - ./certs:/certs
     networks: [pki]
 
-  # MQTT-брокер. Работает без root и без лишних прав; сертификаты создаёт make certs.
+  # Точка принятия решений. Сети у неё нет вообще: запросы приходят только от брокера
+  # через Unix-сокет в общем томе.
+  opa:
+    image: *opa-image
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}" # тот же, что у брокера: писать в сокет может только он
+    network_mode: none
+    command:
+      - run
+      - --server
+      - --addr=unix:///run/opa/opa.sock
+      - --log-level=error
+      - --skip-version-check
+      - --ignore=*_test.rego
+      - /policies
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test:
+        - CMD
+        - /opa
+        - eval
+        - --fail
+        - http.send({"method":"get","url":"unix://localhost/health?socket=%2Frun%2Fopa%2Fopa.sock"}).status_code == 200
+      interval: 5s
+      timeout: 5s
+      retries: 6
+    volumes:
+      - ../policies:/policies:ro
+      - opa-socket:/run/opa
+
+  # MQTT-брокер с плагином авторизации. Работает без root и без лишних прав;
+  # сертификаты создаёт make certs.
   mosquitto:
-    image: *mosquitto-image
+    build: ../broker-plugin
+    image: ztmq-broker
+    depends_on:
+      opa:
+        condition: service_healthy
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}" # владелец ключа брокера, иначе его не прочитать
     entrypoint: ["/usr/sbin/mosquitto", "-c", "/etc/ztmq/mosquitto.conf"]
     command: []
@@ -81,35 +119,8 @@ services:
       - ./broker/mosquitto.conf:/etc/ztmq/mosquitto.conf:ro
       - ./certs/ca:/certs/ca:ro
       - ./certs/broker:/certs/broker:ro # ключи устройств брокеру не видны
+      - opa-socket:/run/opa
     networks: [mqtt]
-
-  # Тот же брокер с плагином авторизации. Пока плагин запрещает всё, поэтому он работает
-  # отдельно от основного брокера и только для тестов: make test-plugin
-  mosquitto-plugin:
-    extends: mosquitto
-    build: ../broker-plugin
-    image: ztmq-broker
-    profiles: [plugin]
-    entrypoint:
-      - /bin/sh
-      - -c
-      - cat /etc/ztmq/mosquitto.conf /etc/ztmq/plugin.conf > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
-    restart: "no"
-    tmpfs: [/tmp]
-    ports: !reset []
-    volumes:
-      - ./broker/plugin.conf:/etc/ztmq/plugin.conf:ro
-
-  # Тесты плагина. Работают в сети самого брокера, обращаются к нему как к localhost:
-  # это имя есть в сертификате.
-  plugin-test:
-    extends: emulator
-    profiles: [plugin]
-    network_mode: service:mosquitto-plugin
-    networks: !reset []
-    environment:
-      BROKER_HOST: localhost
-    command: ["test_plugin.py"]
 
   # Клиент для проверок: make test
   mqtt-client:
@@ -138,8 +149,8 @@ services:
     networks: [mqtt]
 
   # Проверки политики: make test-policy. Сеть не нужна.
-  opa:
-    image: openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3
+  policy-test:
+    image: *opa-image
     profiles: [tools]
     network_mode: none
     read_only: true
@@ -155,3 +166,8 @@ volumes:
   ca-data: # промежуточный ключ CA, его пароль и база выпущенных сертификатов
   ca-root-offline: # ключ корневого CA; работающему step-ca недоступен
   pki-issuer: # корневой сертификат и пароли провижинеров, но не ключи CA
+  opa-socket: # сокет OPA, только в памяти
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: mode=1777,size=1m

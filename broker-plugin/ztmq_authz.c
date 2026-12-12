@@ -2,21 +2,48 @@
  * Плагин авторизации ZTMQ для Mosquitto (PEP, точка применения политики).
  *
  * Брокер вызывает on_acl_check на каждую публикацию, подписку, отписку и доставку
- * сообщения клиенту. Ответ плагина окончательный: ничего, кроме MOSQ_ERR_SUCCESS,
- * доступа не даёт.
+ * сообщения клиенту. Плагин описывает операцию в JSON, спрашивает OPA и исполняет ответ.
  *
- * Сейчас это заготовка: операция записывается в лог и всегда запрещается.
- * Решение OPA появится на следующем шаге.
+ * Главное правило: доступ есть только при явном "allow": true. Нет ответа, таймаут,
+ * ошибка HTTP, испорченный JSON, нет сертификата - всё это отказ.
+ *
+ * Настройки в mosquitto.conf:
+ *   plugin_opt_opa_socket   путь к Unix-сокету OPA (обязательно)
+ *   plugin_opt_timeout_ms   сколько ждать ответа, по умолчанию 200 мс
+ *
+ * Брокер работает в одном потоке, поэтому общее состояние ниже не требует блокировок.
  */
-#include <stddef.h>
+#define _DEFAULT_SOURCE /* timegm */
 
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include <cjson/cJSON.h>
+#include <curl/curl.h>
 #include <mosquitto.h>
+#include <openssl/x509.h>
 
 #define LOG_PREFIX "ztmq-authz: "
+#define OPA_URL "http://opa/v1/data/ztmq/authz/decision"
+
+#define DEFAULT_TIMEOUT_MS 200
+#define MAX_TIMEOUT_MS 5000
+
+/* Решение OPA занимает около 60 байт. Больше этого не читаем. */
+#define MAX_RESPONSE 4096
+
+struct response {
+	char data[MAX_RESPONSE];
+	size_t length;
+};
 
 static mosquitto_plugin_id_t *plugin_id;
+static CURL *http;
+static struct curl_slist *http_headers;
 
-/* Имя операции для лога и для запроса к политике. NULL, если операция неизвестна. */
+/* Имя операции для запроса к политике. NULL, если операция неизвестна. */
 static const char *action_name(int access)
 {
 	switch (access) {
@@ -33,21 +60,211 @@ static const char *action_name(int access)
 	}
 }
 
+/* Конец срока сертификата клиента, Unix-время. false, если сертификата нет. */
+static bool certificate_not_after(const struct mosquitto *client, time_t *not_after)
+{
+	X509 *certificate = mosquitto_client_certificate(client);
+	if (certificate == NULL) {
+		return false;
+	}
+
+	struct tm utc;
+	bool ok = ASN1_TIME_to_tm(X509_get0_notAfter(certificate), &utc) == 1;
+	if (ok) {
+		*not_after = timegm(&utc);
+	}
+	X509_free(certificate); /* брокер отдаёт копию, освобождать её должны мы */
+	return ok;
+}
+
+/* Запрос к политике в виде JSON. Результат освобождает cJSON_free. NULL при нехватке памяти. */
+static char *build_request(const char *device, const char *action, const char *topic, time_t not_after)
+{
+	char *text = NULL;
+	cJSON *root = cJSON_CreateObject();
+	cJSON *input = cJSON_AddObjectToObject(root, "input");
+	cJSON *subject = cJSON_AddObjectToObject(input, "device");
+
+	if (cJSON_AddStringToObject(input, "action", action) != NULL
+			&& cJSON_AddStringToObject(input, "topic", topic) != NULL
+			&& cJSON_AddStringToObject(subject, "id", device) != NULL
+			&& cJSON_AddNumberToObject(subject, "cert_not_after", (double)not_after) != NULL) {
+		text = cJSON_PrintUnformatted(root);
+	}
+	cJSON_Delete(root);
+	return text;
+}
+
+/* libcurl передаёт сюда ответ по частям. Вернуть не size * count значит прервать запрос. */
+static size_t on_response(char *chunk, size_t size, size_t count, void *userdata)
+{
+	struct response *response = userdata;
+	size_t length = size * count;
+
+	if (length > sizeof(response->data) - response->length) {
+		return 0;
+	}
+	memcpy(response->data + response->length, chunk, length);
+	response->length += length;
+	return length;
+}
+
+/* Спрашивает OPA. В error попадает причина, если ответа нет. */
+static bool ask_opa(const char *request, struct response *response, const char **error)
+{
+	long status = 0;
+
+	response->length = 0;
+	curl_easy_setopt(http, CURLOPT_POSTFIELDS, request);
+	curl_easy_setopt(http, CURLOPT_WRITEDATA, response);
+
+	CURLcode rc = curl_easy_perform(http);
+	/* Запрос скоро освободят, указатель на него хранить нельзя. */
+	curl_easy_setopt(http, CURLOPT_POSTFIELDS, NULL);
+
+	if (rc != CURLE_OK) {
+		*error = curl_easy_strerror(rc);
+		return false;
+	}
+	curl_easy_getinfo(http, CURLINFO_RESPONSE_CODE, &status);
+	if (status != 200) {
+		*error = "unexpected HTTP status";
+		return false;
+	}
+	return true;
+}
+
+/*
+ * Решение по одной операции. reason указывает на строку для лога, она действительна
+ * до удаления answer. answer вызывающий освобождает через cJSON_Delete.
+ */
+static bool decide(const struct mosquitto_evt_acl_check *operation, const char *device,
+		const char *action, cJSON **answer, const char **reason)
+{
+	static struct response response;
+	time_t not_after;
+
+	if (device == NULL || action == NULL || operation->topic == NULL) {
+		*reason = "incomplete_request";
+		return false;
+	}
+	if (!certificate_not_after(operation->client, &not_after)) {
+		*reason = "no_certificate";
+		return false;
+	}
+
+	char *request = build_request(device, action, operation->topic, not_after);
+	if (request == NULL) {
+		*reason = "out_of_memory";
+		return false;
+	}
+
+	const char *error = NULL;
+	bool answered = ask_opa(request, &response, &error);
+	cJSON_free(request);
+	if (!answered) {
+		mosquitto_log_printf(MOSQ_LOG_WARNING, LOG_PREFIX "no decision from OPA: %s", error);
+		*reason = "opa_unavailable";
+		return false;
+	}
+
+	*answer = cJSON_ParseWithLength(response.data, response.length);
+	const cJSON *result = cJSON_GetObjectItemCaseSensitive(*answer, "result");
+	const cJSON *allow = cJSON_GetObjectItemCaseSensitive(result, "allow");
+	const cJSON *why = cJSON_GetObjectItemCaseSensitive(result, "reason");
+
+	if (!cJSON_IsBool(allow)) {
+		*reason = "bad_opa_answer";
+		return false;
+	}
+	*reason = cJSON_IsString(why) ? why->valuestring : "-";
+	return cJSON_IsTrue(allow);
+}
+
 static int on_acl_check(int event, void *event_data, void *userdata)
 {
-	const struct mosquitto_evt_acl_check *request = event_data;
+	const struct mosquitto_evt_acl_check *operation = event_data;
 	(void)event;
 	(void)userdata;
 
 	/* Имя пользователя брокер берёт из CN проверенного сертификата. */
-	const char *device = mosquitto_client_username(request->client);
-	const char *action = action_name(request->access);
+	const char *device = mosquitto_client_username(operation->client);
+	const char *action = action_name(operation->access);
+	const char *reason = "-";
+	cJSON *answer = NULL;
 
-	mosquitto_log_printf(MOSQ_LOG_NOTICE, LOG_PREFIX "deny device=%s action=%s topic=%s",
+	bool allowed = decide(operation, device, action, &answer, &reason);
+
+	/* Разрешённых операций много, они видны только при log_type debug. */
+	mosquitto_log_printf(allowed ? MOSQ_LOG_DEBUG : MOSQ_LOG_NOTICE,
+			LOG_PREFIX "%s device=%s action=%s topic=%s reason=%s",
+			allowed ? "allow" : "deny",
 			device ? device : "-",
 			action ? action : "-",
-			request->topic ? request->topic : "-");
-	return MOSQ_ERR_ACL_DENIED;
+			operation->topic ? operation->topic : "-",
+			reason);
+	cJSON_Delete(answer);
+
+	/* Другие коды ошибок брокер обрабатывает иначе, поэтому отказ всегда один и тот же. */
+	return allowed ? MOSQ_ERR_SUCCESS : MOSQ_ERR_ACL_DENIED;
+}
+
+/* Одно HTTP-соединение на всё время работы: не тратим время на подключение к OPA. */
+static bool http_open(const char *socket_path, long timeout_ms)
+{
+	if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+		return false;
+	}
+	http = curl_easy_init();
+	http_headers = curl_slist_append(NULL, "Content-Type: application/json");
+
+	return http != NULL && http_headers != NULL
+		&& curl_easy_setopt(http, CURLOPT_URL, OPA_URL) == CURLE_OK
+		&& curl_easy_setopt(http, CURLOPT_UNIX_SOCKET_PATH, socket_path) == CURLE_OK
+		&& curl_easy_setopt(http, CURLOPT_PROXY, "") == CURLE_OK
+		&& curl_easy_setopt(http, CURLOPT_HTTPHEADER, http_headers) == CURLE_OK
+		&& curl_easy_setopt(http, CURLOPT_WRITEFUNCTION, on_response) == CURLE_OK
+		&& curl_easy_setopt(http, CURLOPT_TIMEOUT_MS, timeout_ms) == CURLE_OK
+		&& curl_easy_setopt(http, CURLOPT_NOSIGNAL, 1L) == CURLE_OK;
+}
+
+static void http_close(void)
+{
+	curl_easy_cleanup(http);
+	curl_slist_free_all(http_headers);
+	curl_global_cleanup();
+	http = NULL;
+	http_headers = NULL;
+}
+
+/* Читает настройки. false, если сокет не указан или таймаут неверный. */
+static bool read_options(const struct mosquitto_opt *options, int count,
+		const char **socket_path, long *timeout_ms)
+{
+	*socket_path = NULL;
+	*timeout_ms = DEFAULT_TIMEOUT_MS;
+
+	for (int i = 0; i < count; i++) {
+		if (strcmp(options[i].key, "opa_socket") == 0) {
+			*socket_path = options[i].value;
+		} else if (strcmp(options[i].key, "timeout_ms") == 0) {
+			char *end;
+			*timeout_ms = strtol(options[i].value, &end, 10);
+			/* В libcurl 0 означает «ждать вечно», это остановило бы весь брокер. */
+			if (*end != '\0' || *timeout_ms < 1 || *timeout_ms > MAX_TIMEOUT_MS) {
+				mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "timeout_ms must be 1..%d", MAX_TIMEOUT_MS);
+				return false;
+			}
+		} else {
+			mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "unknown option %s", options[i].key);
+			return false;
+		}
+	}
+	if (*socket_path == NULL) {
+		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "plugin_opt_opa_socket is required");
+		return false;
+	}
+	return true;
 }
 
 /* Брокер спрашивает, какую версию API поддерживает плагин. Нужна версия 5. */
@@ -65,16 +282,28 @@ int mosquitto_plugin_version(int supported_version_count, const int *supported_v
 int mosquitto_plugin_init(mosquitto_plugin_id_t *identifier, void **userdata,
 		struct mosquitto_opt *options, int option_count)
 {
+	const char *socket_path;
+	long timeout_ms;
 	(void)userdata;
-	(void)options;
-	(void)option_count;
 
 	plugin_id = identifier;
-	int rc = mosquitto_callback_register(plugin_id, MOSQ_EVT_ACL_CHECK, on_acl_check, NULL, NULL);
-	if (rc == MOSQ_ERR_SUCCESS) {
-		mosquitto_log_printf(MOSQ_LOG_NOTICE, LOG_PREFIX "loaded, every operation is denied");
+	if (!read_options(options, option_count, &socket_path, &timeout_ms)) {
+		return MOSQ_ERR_INVAL;
 	}
-	return rc;
+	if (!http_open(socket_path, timeout_ms)) {
+		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "cannot set up HTTP client");
+		http_close();
+		return MOSQ_ERR_UNKNOWN;
+	}
+
+	int rc = mosquitto_callback_register(plugin_id, MOSQ_EVT_ACL_CHECK, on_acl_check, NULL, NULL);
+	if (rc != MOSQ_ERR_SUCCESS) {
+		http_close();
+		return rc;
+	}
+	mosquitto_log_printf(MOSQ_LOG_NOTICE, LOG_PREFIX "loaded, OPA at %s, timeout %ld ms",
+			socket_path, timeout_ms);
+	return MOSQ_ERR_SUCCESS;
 }
 
 int mosquitto_plugin_cleanup(void *userdata, struct mosquitto_opt *options, int option_count)
@@ -82,5 +311,8 @@ int mosquitto_plugin_cleanup(void *userdata, struct mosquitto_opt *options, int 
 	(void)userdata;
 	(void)options;
 	(void)option_count;
-	return mosquitto_callback_unregister(plugin_id, MOSQ_EVT_ACL_CHECK, on_acl_check, NULL);
+
+	int rc = mosquitto_callback_unregister(plugin_id, MOSQ_EVT_ACL_CHECK, on_acl_check, NULL);
+	http_close();
+	return rc;
 }
