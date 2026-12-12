@@ -19,9 +19,9 @@ EXPIRED = CERTS / "test/expired"
 REASON_LOST = ("connection reset", "broken pipe")
 
 
-def device(folder=None, ca=CA):
+def device(folder=None, ca=CA, **options):
     cert, key = (folder / "tls.crt", folder / "tls.key") if folder else (None, None)
-    return Device(ID, ca, cert, key, host=HOST)
+    return Device(ID, ca, cert, key, host=HOST, **options)
 
 
 class AccessTest(unittest.TestCase):

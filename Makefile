@@ -10,7 +10,7 @@ export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy ca emulator
+.PHONY: help up down certs test test-policy test-plugin ca emulator
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -19,7 +19,7 @@ up: certs ## Выпустить свежие сертификаты, запус�
 	$(COMPOSE) up -d --wait mosquitto
 
 down: ## Остановить всё, CA и сертификаты сохраняются
-	$(COMPOSE) --profile tools down
+	$(COMPOSE) --profile tools --profile plugin down
 
 ca: # Только CA, при первом запуске он создаётся
 	$(COMPOSE) up -d --wait step-ca
@@ -41,7 +41,14 @@ test-policy: ## Проверить политику OPA
 	$(COMPOSE) run --rm opa test /policies
 	$(COMPOSE) run --rm opa test --coverage --threshold 100 --format json /policies > /dev/null
 
-test: test-policy up ## Запустить всё, проверить политику, PKI, брокер и доступ
+# Брокер с плагином после проверки удаляем, при ошибке он остаётся, чтобы посмотреть лог.
+test-plugin: certs ## Собрать плагин авторизации и проверить его
+	$(COMPOSE) up -d --wait --build mosquitto-plugin
+	$(COMPOSE) run --rm --build -e DEVICE_ID=$(firstword $(DEVICES)) plugin-test
+	$(COMPOSE) logs --no-log-prefix mosquitto-plugin | grep ztmq-authz
+	$(COMPOSE) rm -sf mosquitto-plugin
+
+test: test-policy up test-plugin ## Запустить всё и проверить: политика, PKI, брокер, доступ, плагин
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/test-pki.sh $(firstword $(DEVICES))
 	@$(COMPOSE) exec -T step-ca test ! -e /home/step/secrets/root_ca_key \
 	  && echo "  ok    корневой ключ недоступен работающему CA"

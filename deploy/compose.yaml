@@ -83,6 +83,34 @@ services:
       - ./certs/broker:/certs/broker:ro # ключи устройств брокеру не видны
     networks: [mqtt]
 
+  # Тот же брокер с плагином авторизации. Пока плагин запрещает всё, поэтому он работает
+  # отдельно от основного брокера и только для тестов: make test-plugin
+  mosquitto-plugin:
+    extends: mosquitto
+    build: ../broker-plugin
+    image: ztmq-broker
+    profiles: [plugin]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - cat /etc/ztmq/mosquitto.conf /etc/ztmq/plugin.conf > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
+    restart: "no"
+    tmpfs: [/tmp]
+    ports: !reset []
+    volumes:
+      - ./broker/plugin.conf:/etc/ztmq/plugin.conf:ro
+
+  # Тесты плагина. Работают в сети самого брокера, обращаются к нему как к localhost:
+  # это имя есть в сертификате.
+  plugin-test:
+    extends: emulator
+    profiles: [plugin]
+    network_mode: service:mosquitto-plugin
+    networks: !reset []
+    environment:
+      BROKER_HOST: localhost
+    command: ["test_plugin.py"]
+
   # Клиент для проверок: make test
   mqtt-client:
     image: *mosquitto-image

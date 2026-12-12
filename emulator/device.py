@@ -23,15 +23,22 @@ class ConnectionFailed(Exception):
     """Не удалось подключиться к брокеру."""
 
 
+class Refused(Exception):
+    """Брокер отклонил операцию."""
+
+
 class Device:
     """Устройство, личность которого задаёт сертификат."""
 
-    def __init__(self, device_id, ca_file, cert_file, key_file, host="localhost", port=8883):
+    def __init__(
+        self, device_id, ca_file, cert_file, key_file, host="localhost", port=8883, receive_commands=True
+    ):
         self.device_id = device_id
         self.host = host
         self.port = port
         self.telemetry_topic = f"devices/{device_id}/telemetry"
         self.commands_topic = f"devices/{device_id}/commands"
+        self.receive_commands = receive_commands
         self.on_command = lambda payload: log.info("команда: %s", payload.decode(errors="replace"))
 
         # create_default_context включает проверку сертификата и имени брокера:
@@ -45,6 +52,7 @@ class Device:
         self._ready = threading.Event()  # подписка на команды подтверждена
         self._error = None
         self._socket_error = None
+        self._publish_results = {}
         self._client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2, client_id=device_id, protocol=mqtt.MQTTv5
         )
@@ -52,6 +60,7 @@ class Device:
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
         self._client.on_subscribe = self._on_subscribe
+        self._client.on_publish = self._on_publish
         self._client.on_log = self._on_log
         self._client.on_message = lambda client, userdata, message: self.on_command(message.payload)
 
@@ -78,11 +87,14 @@ class Device:
             raise ConnectionFailed(error)
 
     def publish(self, payload, topic=None, timeout=10):
-        """Публикует с QoS 1 и ждёт подтверждения брокера."""
+        """Публикует с QoS 1 и ждёт ответа брокера. При отказе бросает Refused."""
         info = self._client.publish(topic or self.telemetry_topic, json.dumps(payload), qos=1)
         info.wait_for_publish(timeout)
         if not info.is_published():
             raise TimeoutError("брокер не подтвердил публикацию")
+        reason = self._publish_results.pop(info.mid)
+        if reason.is_failure:
+            raise Refused(f"публикация отклонена: {reason}")
 
     def close(self):
         self._client.disconnect()
@@ -94,13 +106,19 @@ class Device:
         else:
             log.info("%s подключён к %s:%s", self.device_id, self.host, self.port)
             # Подписываемся здесь, чтобы подписка вернулась и после переподключения.
-            client.subscribe(self.commands_topic, qos=1)
+            if self.receive_commands:
+                client.subscribe(self.commands_topic, qos=1)
+            else:
+                self._ready.set()
         self._answered.set()
 
     def _on_subscribe(self, client, userdata, mid, reasons, properties):
         if any(reason.is_failure for reason in reasons):
             self._error = f"подписка отклонена: {reasons[0]}"
         self._ready.set()
+
+    def _on_publish(self, client, userdata, mid, reason, properties):
+        self._publish_results[mid] = reason
 
     def _on_disconnect(self, client, userdata, flags, reason, properties):
         if not self._answered.is_set():
@@ -159,6 +177,8 @@ def main():
                 device.publish(data)
                 sent += 1
                 log.info("отправлено: %s", data)
+            except Refused as error:
+                log.warning("%s", error)
             except (TimeoutError, RuntimeError, ValueError) as error:
                 # paho держит такое сообщение в очереди и может дослать после переподключения.
                 log.warning("не подтверждено: %s", error)
