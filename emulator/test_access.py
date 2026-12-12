@@ -15,6 +15,9 @@ OWN = CERTS / "devices" / ID
 FOREIGN = CERTS / "test/foreign"
 EXPIRED = CERTS / "test/expired"
 
+# Обрыв соединения без указания причины.
+REASON_LOST = ("connection reset", "broken pipe")
+
 
 def device(folder=None, ca=CA):
     cert, key = (folder / "tls.crt", folder / "tls.key") if folder else (None, None)
@@ -23,10 +26,19 @@ def device(folder=None, ca=CA):
 
 class AccessTest(unittest.TestCase):
     def assert_refused(self, client, reason):
-        """Подключение отклонено, и именно по ожидаемой причине."""
-        with self.assertRaises(ConnectionFailed) as refused:
-            client.connect()
-        self.assertIn(reason, str(refused.exception).lower())
+        """Подключение отклонено, и именно по ожидаемой причине.
+
+        Брокер сообщает причину и сразу закрывает соединение. Если клиент в этот момент
+        ещё отправлял данные, TCP сбрасывает соединение, и причина может не дойти. Тогда
+        пробуем снова. Отказать брокер обязан каждый раз: одно подключение, и тест упал.
+        """
+        for _ in range(20):
+            with self.assertRaises(ConnectionFailed) as refused:
+                client.connect()
+            error = str(refused.exception).lower()
+            if not any(lost in error for lost in REASON_LOST):
+                break
+        self.assertIn(reason, error)
 
     def test_valid_certificate_is_accepted(self):
         client = device(OWN)
