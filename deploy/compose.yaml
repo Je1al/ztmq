@@ -1,0 +1,129 @@
+name: ztmq
+
+# Один образ на все роли PKI: в нём есть и сервер step-ca, и клиент step.
+x-step-image: &step-image smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+x-mosquitto-image: &mosquitto-image eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+
+services:
+  # Одноразовая задача: при первом запуске создаёт CA, при следующих ничего не делает.
+  ca-init:
+    image: *step-image
+    user: "0:0" # root нужен, чтобы раздать права на тома; контейнер сразу завершается
+    network_mode: none
+    entrypoint: ["/bin/bash", "/pki/init-ca.sh"]
+    command: []
+    healthcheck:
+      disable: true
+    volumes:
+      - ./pki:/pki:ro
+      - ca-data:/home/step
+      - ca-root-offline:/offline
+      - pki-issuer:/issuer
+
+  # Удостоверяющий центр. Порт на хост не публикуем: он нужен только внутри сети.
+  step-ca:
+    image: *step-image
+    depends_on:
+      ca-init:
+        condition: service_completed_successfully
+    entrypoint: ["/usr/local/bin/step-ca"]
+    command: ["--password-file", "/home/step/secrets/password", "/home/step/config/ca.json"]
+    restart: unless-stopped
+    healthcheck:
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - ca-data:/home/step
+    networks: [pki]
+
+  # Выпуск сертификатов. Запускается вручную: make certs
+  issuer:
+    image: *step-image
+    profiles: [tools]
+    user: "0:0" # root нужен, чтобы отдать файлы пользователю хоста (HOST_UID)
+    depends_on:
+      step-ca:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/pki/issue-cert.sh"]
+    command: []
+    healthcheck:
+      disable: true
+    environment:
+      HOST_UID: ${HOST_UID:-1000}
+      HOST_GID: ${HOST_GID:-1000}
+    volumes:
+      - ./pki:/pki:ro
+      - pki-issuer:/issuer:ro
+      - ./certs:/certs
+    networks: [pki]
+
+  # MQTT-брокер. Работает без root и без лишних прав; сертификаты создаёт make certs.
+  mosquitto:
+    image: *mosquitto-image
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}" # владелец ключа брокера, иначе его не прочитать
+    entrypoint: ["/usr/sbin/mosquitto", "-c", "/etc/ztmq/mosquitto.conf"]
+    command: []
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/mosquitto/data, /mosquitto/log] # иначе образ создаёт безымянные тома при каждом запуске
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:8883:8883" # только этот компьютер; для ESP32 откроем в локальную сеть
+    healthcheck:
+      # 22B3 это 8883, 0A это LISTEN. Так проверка не засоряет лог оборванными TLS-сессиями.
+      test: ["CMD-SHELL", "cat /proc/net/tcp /proc/net/tcp6 | grep -q ':22B3 .* 0A '"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    volumes:
+      - ./broker/mosquitto.conf:/etc/ztmq/mosquitto.conf:ro
+      - ./certs/ca:/certs/ca:ro
+      - ./certs/broker:/certs/broker:ro # ключи устройств брокеру не видны
+    networks: [mqtt]
+
+  # Клиент для проверок: make test
+  mqtt-client:
+    image: *mosquitto-image
+    profiles: [tools]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    entrypoint: []
+    command: ["true"]
+    volumes:
+      - ./certs:/certs:ro
+      - ./broker:/tests:ro
+    networks: [mqtt]
+
+  # Эмулятор устройства: make emulator ID=device-001
+  emulator:
+    build: ../emulator
+    image: ztmq-emulator
+    profiles: [tools]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["device.py", "--host", "mosquitto", "--certs", "/certs"]
+    volumes:
+      - ./certs:/certs:ro
+    networks: [mqtt]
+
+  # Проверки политики: make test-policy. Сеть не нужна.
+  opa:
+    image: openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3
+    profiles: [tools]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    volumes:
+      - ../policies:/policies:ro
+
+networks:
+  pki:
+  mqtt:
+
+volumes:
+  ca-data: # промежуточный ключ CA, его пароль и база выпущенных сертификатов
+  ca-root-offline: # ключ корневого CA; работающему step-ca недоступен
+  pki-issuer: # корневой сертификат и пароли провижинеров, но не ключи CA

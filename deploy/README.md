@@ -1,0 +1,67 @@
+# Развёртывание
+
+Docker Compose для разработки. В нём PKI на step-ca и брокер Mosquitto.
+Kubernetes и GitOps запланированы позже.
+
+## Команды
+
+Запускаются из корня репозитория, нужен работающий Docker.
+
+| Команда | Что делает |
+|---|---|
+| `make up` | Создаёт CA (при первом запуске), выпускает сертификаты, запускает брокер |
+| `make certs` | Выпускает сертификаты брокера и устройств на 24 часа |
+| `make certs DEVICES="device-001 sensor-7"` | То же для своего списка устройств |
+| `make test` | Проверяет политику, запускает всё и проверяет PKI, брокер и доступ устройств |
+| `make test-policy` | Проверяет только политику OPA |
+| `make emulator ID=device-002` | Запускает эмулятор устройства |
+| `make down` | Останавливает контейнеры, CA сохраняется |
+
+Через 24 часа сертификаты истекают, тогда снова нужен `make certs`. Работающий брокер
+подхватит новый сертификат сам, без перезапуска.
+
+## Брокер
+
+Доступен на `localhost:8883`, только с этого компьютера. Настройки:
+[broker/mosquitto.conf](broker/mosquitto.conf). Подключиться вручную:
+
+```bash
+docker compose -f deploy/compose.yaml run --rm mqtt-client \
+  mosquitto_pub -h mosquitto -p 8883 --cafile /certs/ca/root_ca.crt \
+  --cert /certs/devices/device-001/tls.crt --key /certs/devices/device-001/tls.key \
+  -t devices/device-001/telemetry -m '{"temp": 21.5}'
+```
+
+Имя пользователя и client ID брокер берёт из сертификата. Лог подключений:
+
+```bash
+docker compose -f deploy/compose.yaml logs -f mosquitto
+```
+
+## Цепочка доверия
+
+```mermaid
+flowchart TD
+    R[Корневой CA<br/>ключ отделён от step-ca] --> I[Промежуточный CA<br/>ключ у step-ca]
+    I -->|провижинер services| B[Брокер<br/>только serverAuth, 24 ч]
+    I -->|провижинер devices| D[Устройства<br/>только clientAuth, 24 ч]
+```
+
+## Где что лежит
+
+| Место | Содержимое | Секретно |
+|---|---|---|
+| Том `ca-data` | Промежуточный ключ, его пароль, база step-ca | да |
+| Том `ca-root-offline` | Корневой ключ и его пароль | да |
+| Том `pki-issuer` | Пароли провижинеров, корневой сертификат | да |
+| `deploy/certs/ca/root_ca.crt` | Корневой сертификат | нет |
+| `deploy/certs/broker/`, `deploy/certs/devices/<id>/` | `tls.crt` и закрытый ключ `tls.key` | ключ: да |
+
+Папка `deploy/certs/` в Git не попадает.
+
+## Сброс PKI
+
+**Необратимо:** удаляет CA со всеми ключами, все выпущенные сертификаты перестанут
+подходить к новому CA.
+
+    docker compose -f deploy/compose.yaml --profile tools down --volumes

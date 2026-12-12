@@ -1,0 +1,11 @@
+# Настройки OpenSSL для теста: клиент, который умеет только TLS 1.2.
+openssl_conf = init
+
+[init]
+ssl_conf = ssl
+
+[ssl]
+system_default = tls
+
+[tls]
+MaxProtocol = TLSv1.2

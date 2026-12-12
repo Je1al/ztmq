@@ -1,0 +1,60 @@
+# --- Секреты: никогда не попадают в репозиторий ---
+# Всё, что выпускает или хранит step-ca (ключи CA, сертификаты, пароли)
+/deploy/certs/
+/deploy/secrets/
+/deploy/step-ca/data/
+
+# Страховка по типам файлов, в какой бы папке они ни оказались
+*.key
+*.pem
+*.crt
+*.cer
+*.csr
+*.der
+*.p12
+*.pfx
+*.jks
+*password*.txt
+# Имена без расширения, как их создают step-ca и наши скрипты
+*_key
+*-password
+*_password
+.env
+.env.*
+!.env.example
+
+# Wi-Fi и ключи прошивки ESP32
+/firmware/**/secrets.h
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# --- Go ---
+/trust-service/bin/
+*.test
+coverage.out
+
+# --- C (плагин Mosquitto) ---
+*.o
+*.so
+*.dylib
+*.dSYM/
+/broker-plugin/build/
+
+# --- PlatformIO ---
+.pio/
+
+# --- OPA ---
+/policies/bundle.tar.gz
+
+# --- ОС и редакторы ---
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
