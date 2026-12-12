@@ -1,5 +1,6 @@
 # Основные команды проекта. Список: make help
 COMPOSE := docker compose -f deploy/compose.yaml
+COMPOSE_BENCH := $(COMPOSE) -f deploy/bench/compose.yaml
 # Устройства, для которых выпускаем сертификаты: make certs DEVICES="device-001 sensor-7"
 DEVICES ?= device-001 device-002
 # Два оператора: по одному сертификату возможно только одно соединение, и make command
@@ -14,7 +15,7 @@ export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-faults ca emulator watch command
+.PHONY: help up down certs test test-policy test-faults bench ca emulator watch command
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -23,7 +24,7 @@ up: certs ## Выпустить свежие сертификаты, запус�
 	$(COMPOSE) up -d --wait --build mosquitto
 
 down: ## Остановить всё, CA и сертификаты сохраняются
-	$(COMPOSE) --profile tools --profile faults down
+	$(COMPOSE) --profile tools --profile faults down --remove-orphans
 
 ca: # Только CA, при первом запуске он создаётся
 	$(COMPOSE) up -d --wait step-ca
@@ -66,3 +67,13 @@ test: test-policy up test-faults ## Запустить всё и провери�
 	$(COMPOSE) build emulator
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-test-certs.sh $(firstword $(DEVICES))
 	$(COMPOSE) run --rm -e DEVICE_ID=$(firstword $(DEVICES)) emulator -m unittest -v test_expiry test_access test_topics
+
+# Занимает около 12 минут. Закрой тяжёлые программы и подключи зарядку.
+bench: up ## Измерить цену проверки доступа, результат в docs/measurements/
+	$(COMPOSE) build emulator
+	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh
+	$(COMPOSE_BENCH) up -d --wait bench-mtls bench-acl
+	@mkdir -p docs/measurements
+	$(COMPOSE_BENCH) run --rm -T emulator bench.py > docs/measurements/authz-raw.json
+	$(COMPOSE_BENCH) rm -sf bench-mtls bench-acl
+	$(COMPOSE) run --rm -T emulator bench_report.py < docs/measurements/authz-raw.json > docs/measurements/authz.md

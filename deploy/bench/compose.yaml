@@ -1,0 +1,26 @@
+# Брокеры для замеров: make bench. Тот же образ и тот же mosquitto.conf, что у основного
+# брокера, отличается только проверка доступа к топикам. Пути считаются от папки deploy/.
+services:
+  bench-mtls:
+    extends: &broker
+      file: compose.yaml
+      service: mosquitto
+    depends_on: !reset {}
+    ports: !reset []
+    tmpfs: [/tmp]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - sed '/^plugin/d' /etc/ztmq/mosquitto.conf > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
+
+  bench-acl:
+    extends: *broker
+    depends_on: !reset {}
+    ports: !reset []
+    tmpfs: [/tmp]
+    volumes:
+      - ./bench/static.acl:/etc/ztmq/static.acl:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - sed '/^plugin/d' /etc/ztmq/mosquitto.conf > /tmp/mosquitto.conf && echo 'acl_file /etc/ztmq/static.acl' >> /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf

@@ -1,0 +1,8 @@
+# Статические ACL с теми же правами, что и policies/authz.rego. Нужны только для сравнения.
+# Чего они не умеют: срок сертификата и доверие при проверке не учитываются.
+pattern write devices/%u/telemetry
+pattern read devices/%u/commands
+
+user operator-1
+topic write devices/+/commands
+topic read devices/+/telemetry
