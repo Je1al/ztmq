@@ -1,6 +1,8 @@
 """Тесты доступа к брокеру: кого он пускает и кого нет. Запуск: make test"""
 
 import os
+import socket
+import ssl
 import unittest
 from pathlib import Path
 
@@ -16,30 +18,34 @@ OWN = CERTS / "devices" / ID
 FOREIGN = CERTS / "test/foreign"
 EXPIRED = CERTS / "test/expired"
 
-# Обрыв соединения без указания причины.
-REASON_LOST = ("connection reset", "broken pipe")
-
 
 def device(folder=None, ca=CA, client_id=ID, **options):
     cert, key = (folder / "tls.crt", folder / "tls.key") if folder else (None, None)
     return Device(client_id, ca, cert, key, host=HOST, **options)
 
 
+def tls_refusal(tls):
+    """Причина, по которой стороны не договорились о TLS.
+
+    Брокер сообщает причину и закрывает соединение. Если клиент к этому моменту что-то
+    отправил, TCP сбрасывает соединение, и причина теряется. MQTT-клиент отправляет данные
+    сразу, поэтому узнаём причину отдельным подключением, которое после рукопожатия молчит.
+    """
+    with socket.create_connection((HOST, 8883), timeout=5) as tcp:
+        try:
+            with tls.wrap_socket(tcp, server_hostname=HOST) as connection:
+                connection.recv(1)
+        except ssl.SSLError as error:
+            return str(error)
+    return "отказа не было"
+
+
 class AccessTest(unittest.TestCase):
     def assert_refused(self, client, reason):
-        """Подключение отклонено, и именно по ожидаемой причине.
-
-        Брокер сообщает причину и сразу закрывает соединение. Если клиент в этот момент
-        ещё отправлял данные, TCP сбрасывает соединение, и причина может не дойти. Тогда
-        пробуем снова. Отказать брокер обязан каждый раз: одно подключение, и тест упал.
-        """
-        for _ in range(20):
-            with self.assertRaises(ConnectionFailed) as refused:
-                client.connect()
-            error = str(refused.exception).lower()
-            if not any(lost in error for lost in REASON_LOST):
-                break
-        self.assertIn(reason, error)
+        """Подключение отклонено, и именно по ожидаемой причине."""
+        with self.assertRaises(ConnectionFailed):
+            client.connect()
+        self.assertIn(reason, tls_refusal(client.tls).lower())
 
     def test_valid_certificate_is_accepted(self):
         client = device(OWN)

@@ -34,10 +34,10 @@ class Client:
 
         # create_default_context включает проверку сертификата и имени брокера:
         # клиент тоже не доверяет брокеру, пока тот не докажет, кто он.
-        tls = ssl.create_default_context(cafile=ca_file)
-        tls.minimum_version = ssl.TLSVersion.TLSv1_3
+        self.tls = ssl.create_default_context(cafile=ca_file)
+        self.tls.minimum_version = ssl.TLSVersion.TLSv1_3
         if cert_file:
-            tls.load_cert_chain(cert_file, key_file)
+            self.tls.load_cert_chain(cert_file, key_file)
 
         self._answered = threading.Event()  # брокер ответил: принял или отказал
         self._ready = threading.Event()  # постоянные подписки подтверждены
@@ -49,7 +49,7 @@ class Client:
         self._client = mqtt.Client(
             mqtt.CallbackAPIVersion.VERSION2, client_id=client_id, protocol=mqtt.MQTTv5
         )
-        self._client.tls_set_context(tls)
+        self._client.tls_set_context(self.tls)
         self._client.on_connect = self._on_connect
         self._client.on_disconnect = self._on_disconnect
         self._client.on_subscribe = self._on_subscribe
