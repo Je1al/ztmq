@@ -51,6 +51,13 @@ rejected() {
   fi
 }
 
+# Образ клиента скачиваем заранее: иначе сбой сети при скачивании выглядел бы как ошибка брокера.
+for attempt in 1 2 3; do
+  if compose pull -q --policy missing mqtt-client; then break; fi
+  if [ "$attempt" = 3 ]; then echo "Не удалось скачать образ для проверок, брокер не проверен" >&2; exit 1; fi
+  sleep 5
+done
+
 ca=(--cafile /certs/ca/root_ca.crt)
 own=(--cert "/certs/devices/$device/tls.crt" --key "/certs/devices/$device/tls.key")
 server=(--cert /certs/broker/tls.crt --key /certs/broker/tls.key)
