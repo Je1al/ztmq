@@ -107,4 +107,23 @@ forged_role() {
 }
 check "роль из запроса не принимается"       forged_role
 
+# Владельцу ключа для продления в самом CA пароль не нужен, поэтому вор продлевал бы
+# украденный сертификат бесконечно. Устройства обновляются только через identity-сервис.
+# У step-ca два способа продления: по mTLS и по токену, подписанному тем же ключом.
+ca_renewal_refused() {
+  local answer mtls
+  cp "$1/tls.key" "$tmp/r.key"
+  for mtls in true false; do
+    if answer=$(step ca renew "$1/tls.crt" "$tmp/r.key" --mtls=$mtls --out "$tmp/r.crt" --force \
+        --ca-url https://step-ca:9000 --root /issuer/root_ca.crt 2>&1); then
+      echo "CA продлил сертификат (mtls=$mtls)"
+      return 1
+    fi
+    echo "mtls=$mtls: $answer"
+    grep -q "lacked necessary authorization" <<<"$answer" || return 1
+  done
+}
+check "устройство само продлить не может"    ca_renewal_refused "$d"
+check "оператор тоже"                        ca_renewal_refused "$o"
+
 [ "$failed" -eq 0 ] && echo "Все проверки пройдены" || { echo "Есть ошибки"; exit 1; }

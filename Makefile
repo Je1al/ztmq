@@ -20,8 +20,9 @@ NEED_ID = @[ "$(origin ID)" != file ] || { echo "Укажи клиента: make
 # Выпущенные файлы должны принадлежать тебе, а не root из контейнера.
 export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
-# OPA и брокер читают политики и настройки только при запуске. По этой метке make up замечает,
+# CA, OPA и брокер читают правила и настройки только при запуске. По этим меткам make up замечает,
 # что файлы изменились, и пересоздаёт контейнеры. Иначе они молча работали бы по старым правилам.
+export PKI_HASH := $(shell cat deploy/pki/init-ca.sh deploy/pki/templates/* | cksum | cut -d' ' -f1)
 export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf | cksum | cut -d' ' -f1)
 # Окно наблюдения trust-сервиса. Для показа удобно короткое: make up TRUST_WINDOW=1s
 export TRUST_WINDOW ?= 10s
@@ -45,6 +46,7 @@ ca: # Только CA, при первом запуске он создаётс�
 certs: ca ## Выпустить сертификаты брокера, устройств и оператора на 24 часа
 	@mkdir -p deploy/certs
 	$(COMPOSE) run --rm issuer broker
+	$(COMPOSE) run --rm issuer identity
 	@set -e; for id in $(DEVICES); do $(COMPOSE) run --rm issuer device "$$id"; done
 	@set -e; for name in $(OPERATORS); do $(COMPOSE) run --rm issuer operator "$$name"; done
 	@if [ -n "$$($(COMPOSE) ps -q --status running mosquitto)" ]; then $(COMPOSE) kill -s HUP mosquitto; fi

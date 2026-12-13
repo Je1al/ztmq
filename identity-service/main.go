@@ -1,4 +1,5 @@
-// Identity-сервис ведёт реестр действующих сертификатов и отзывает их.
+// Identity-сервис ведёт реестр действующих сертификатов, отзывает их и обновляет сертификаты
+// устройств.
 //
 //	identity-service                      запустить сервис
 //	identity-service status               показать реестр
@@ -12,6 +13,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,14 +29,23 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/Je1al/ztmq/identity-service/internal/ca"
 	"github.com/Je1al/ztmq/identity-service/internal/registry"
 	"github.com/Je1al/ztmq/identity-service/internal/service"
 )
 
 const (
-	controlSocket  = "/run/identity/control.sock"
-	opaSocket      = "/run/opa/opa.sock"
-	registryFile   = "/var/lib/identity/registry.json"
+	controlSocket = "/run/identity/control.sock"
+	opaSocket     = "/run/opa/opa.sock"
+	registryFile  = "/var/lib/identity/registry.json"
+
+	renewalAddress = ":8444"
+	caURL          = "https://step-ca:9000"
+	rootFile       = "/certs/ca/root_ca.crt"
+	certFile       = "/certs/identity/tls.crt"
+	keyFile        = "/certs/identity/tls.key"
+	renewalKeyFile = "/run/renewal/key.json"
+
 	defaultOverlap = 10 * time.Minute
 	maxOverlap     = 24 * time.Hour
 )
@@ -88,6 +99,11 @@ func serve() error {
 		return fmt.Errorf("реестр нельзя сохранить: %w", err)
 	}
 
+	renewals, err := newSigner()
+	if err != nil {
+		return err
+	}
+
 	// После аварийной остановки файл сокета остаётся и мешает открыть новый. Доступен сокет
 	// только владельцу: через него можно зарегистрировать любой сертификат.
 	syscall.Umask(0o077)
@@ -99,16 +115,56 @@ func serve() error {
 		return err
 	}
 
-	s := service.New(r, store, service.NewOPA(opaSocket), log)
-	log.Info("identity-сервис запущен", "clients", len(r.Access()), "overlap", overlap)
+	devices, err := net.Listen("tcp", renewalAddress)
+	if err != nil {
+		return err
+	}
 
-	// Если остановилась одна часть, останавливаем и вторую: половина сервиса хуже, чем ничего.
+	opa := service.NewOPA(opaSocket)
+	s := service.New(r, store, opa, log)
+	log.Info("identity-сервис запущен", "clients", len(r.Access()), "overlap", overlap, "renewals", renewalAddress)
+
+	// Если остановилась одна часть, останавливаем и остальные: половина сервиса хуже, чем ничего.
+	parts := []func() error{
+		func() error { return s.ServeControl(ctx, control) },
+		func() error { return s.KeepPublishing(ctx) },
+		func() error {
+			return service.NewRenewals(s, opa, renewals.ca).Serve(ctx, devices, service.TLSConfig(certFile, keyFile, renewals.roots))
+		},
+	}
 	done := make(chan error)
-	go func() { done <- s.ServeControl(ctx, control) }()
-	go func() { done <- s.KeepPublishing(ctx) }()
-	err = <-done
-	stop()
-	return errors.Join(err, <-done)
+	for _, run := range parts {
+		go func() { done <- run() }()
+	}
+	var result error
+	for range parts {
+		result = errors.Join(result, <-done)
+		stop()
+	}
+	return result
+}
+
+// signer - всё, что нужно для выпуска сертификатов.
+type signer struct {
+	ca    *ca.Client
+	roots *x509.CertPool
+}
+
+func newSigner() (signer, error) {
+	root, err := os.ReadFile(rootFile)
+	if err != nil {
+		return signer{}, err
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(root) {
+		return signer{}, fmt.Errorf("в %s нет сертификата", rootFile)
+	}
+	key, err := os.ReadFile(renewalKeyFile)
+	if err != nil {
+		return signer{}, err
+	}
+	client, err := ca.New(caURL, key, roots)
+	return signer{ca: client, roots: roots}, err
 }
 
 // call обращается к работающему сервису. Ответ с ошибкой возвращает как ошибку.

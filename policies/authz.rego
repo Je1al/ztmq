@@ -3,8 +3,8 @@
 # На каждую операцию плагин брокера присылает запрос:
 #
 #   {
-#     "action": "publish" | "subscribe" | "unsubscribe" | "receive",
-#     "topic": "devices/device-001/telemetry",
+#     "action": "publish" | "subscribe" | "unsubscribe" | "receive" | "renew",
+#     "topic": "devices/device-001/telemetry",   нет у "renew"
 #     "client": {
 #       "id": "device-001",            CN проверенного сертификата
 #       "role": "device",              OU сертификата: device или operator
@@ -13,7 +13,8 @@
 #     }
 #   }
 #
-# "receive" значит, что брокер собирается доставить сообщение этому клиенту.
+# "receive" значит, что брокер собирается доставить сообщение этому клиенту. О "renew" спрашивает
+# identity-сервис: клиент хочет получить новый сертификат взамен действующего.
 #
 # Доверие к устройствам раз в секунду записывает trust-сервис:
 #
@@ -43,7 +44,7 @@ allow if {
 	valid_client_id
 	certificate_valid
 	certificate_registered
-	topic_permitted
+	operation_permitted
 	trust_sufficient
 }
 
@@ -91,7 +92,16 @@ certificate_revoked if client_record.revoked == true
 # Если реестра нет совсем, OPA только что запустилась. Кто отозван, она не знает, и ждёт.
 registry_known if is_object(data.identity.clients)
 
-# --- Топики ---
+# --- Операции ---
+
+operation_permitted if topic_permitted
+
+# Сертификат сами обновляют только устройства. Оператору новый выдаёт администратор:
+# его ключ самый опасный, а поведение не оценивается, и кражу никто бы не заметил.
+operation_permitted if {
+	input.action == "renew"
+	input.client.role == "device"
+}
 
 topic_permitted if {
 	["devices", target, channel] = split(input.topic, "/")
@@ -128,9 +138,10 @@ max_trust_age := 5
 
 # Что остаётся устройству на каждом уровне. При ограниченном доверии подписка сохраняется,
 # но команды по ней не приходят: когда доверие вернётся, подписываться заново не придётся.
+# В карантине нельзя и обновить сертификат: если доверие не вернётся, доступ закончится сам.
 actions_by_level := {
-	"full": {"publish", "subscribe", "unsubscribe", "receive"},
-	"limited": {"publish", "subscribe", "unsubscribe"},
+	"full": {"publish", "subscribe", "unsubscribe", "receive", "renew"},
+	"limited": {"publish", "subscribe", "unsubscribe", "renew"},
 	"quarantine": set(),
 	"unknown": set(),
 }
@@ -183,8 +194,11 @@ reason := "allowed" if {
 	certificate_revoked
 } else := "certificate_not_registered" if {
 	not certificate_registered
+} else := "renewal_not_permitted" if {
+	input.action == "renew"
+	not operation_permitted
 } else := "topic_not_permitted" if {
-	not topic_permitted
+	not operation_permitted
 } else := "trust_unknown" if {
 	trust_level == "unknown"
 } else := "low_trust"

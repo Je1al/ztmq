@@ -181,6 +181,38 @@ test_registry_does_not_grant_topics if {
 	decide(request("publish", "devices/device-002/telemetry")) == denied("topic_not_permitted")
 }
 
+# --- Обновление сертификата ---
+
+renewal(id, role) := {
+	"action": "renew",
+	"client": {"id": id, "role": role, "cert_serial": "aa01", "cert_not_after": now + 3600},
+}
+
+test_renewal_follows_trust if {
+	every value in [100, 80, 79, 50] {
+		decide_with(renewal("device-001", "device"), score(value)) == allowed
+	}
+	every value in [49, 0] {
+		decide_with(renewal("device-001", "device"), score(value)) == denied("low_trust")
+	}
+
+	# Trust-сервис остановлен: устройства не должны из-за этого остаться без сертификатов.
+	decide_with(renewal("device-001", "device"), {"updated_at": 0, "scores": {"device-001": 100}}) == allowed
+}
+
+test_only_devices_renew if {
+	decide(renewal("operator-1", "operator")) == denied("renewal_not_permitted")
+	decide(renewal("device-001", "admin")) == denied("renewal_not_permitted")
+}
+
+test_renewal_needs_valid_registered_certificate if {
+	request := renewal("device-001", "device")
+	decide_in(request, trusted, record("device-001", {"revoked": true, "certificates": {"aa01": now + 3600}})) == denied("certificate_revoked")
+	decide_in(request, trusted, {"clients": {}}) == denied("certificate_not_registered")
+	expired := json.patch(request, [{"op": "replace", "path": "/client/cert_not_after", "value": now}])
+	decide(expired) == denied("certificate_expired")
+}
+
 # --- Доверие ---
 
 # levels(trust) - какие действия со своими топиками доступны при таком доверии.

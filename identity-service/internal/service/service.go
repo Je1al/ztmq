@@ -133,6 +133,25 @@ func (s *Service) Enroll(ctx context.Context, data []byte, restore bool) ([]Enro
 	return results, s.apply(ctx)
 }
 
+// checkRenewal проверяет по реестру, можно ли обновить сертификат.
+func (s *Service) checkRenewal(client, parent string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.registry.CheckRenewal(client, parent, s.now())
+}
+
+// renew заменяет в реестре сертификат parent новым. После возврата без ошибки брокер уже
+// принимает новый.
+func (s *Service) renew(ctx context.Context, parent string, next registry.Certificate) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.registry.Renew(parent, next, s.now()); err != nil {
+		return err
+	}
+	s.log.Info("сертификат обновлён", "client", next.Client, "old", parent, "new", next.Serial)
+	return s.apply(ctx)
+}
+
 // Revoke отзывает клиента. После возврата без ошибки отзыв уже действует.
 func (s *Service) Revoke(ctx context.Context, client, reason string) error {
 	s.mu.Lock()

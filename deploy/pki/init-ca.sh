@@ -42,6 +42,11 @@ create_ca() {
 # Провижинер определяет, кто и какие сертификаты может запросить. Они раздельные,
 # чтобы правом выпускать сертификаты устройств нельзя было получить серверный
 # сертификат или сертификат оператора.
+#
+# Встроенное продление step-ca отключаем всем: владельцу ключа для него не нужен пароль,
+# и вор продлевал бы украденный сертификат бесконечно. Устройства обновляются через
+# identity-сервис.
+#
 # sync_provisioner <имя> <шаблон>
 sync_provisioner() {
   local name=$1 template=/pki/templates/$2
@@ -53,7 +58,25 @@ sync_provisioner() {
   step ca provisioner update "$name" \
     --x509-template "$template" \
     --x509-default-dur 24h --x509-max-dur 24h \
+    --disable-renewal \
     --ca-config "$CA_CONFIG"
+}
+
+# Провижинер identity-сервиса для обновлений. В отличие от остальных у него нет пароля:
+# CA знает только открытый ключ, а закрытый есть лишь в томе сервиса.
+create_renewal_provisioner() {
+  local key=/renewal/key.json
+  if [ ! -f "$key" ]; then
+    if grep -q '"name": "renewals"' "$CA_CONFIG"; then # ключ потерян, прежний больше не нужен
+      step ca provisioner remove renewals --ca-config "$CA_CONFIG"
+    fi
+    step crypto jwk create /tmp/renewal-pub.json "$key" \
+      --kty EC --crv P-256 --alg ES256 --use sig --no-password --insecure
+    step ca provisioner add renewals --type JWK --public-key /tmp/renewal-pub.json --ca-config "$CA_CONFIG"
+  fi
+  # Сервис работает от имени пользователя хоста, какого именно, здесь неизвестно. Прочитать
+  # ключ может любой пользователь, но том подключён только к identity-сервису.
+  chmod 444 "$key"
 }
 
 if [ -f "$DONE" ]; then
@@ -68,6 +91,8 @@ fi
 sync_provisioner services service.tpl
 sync_provisioner devices device.tpl
 sync_provisioner operators operator.tpl
+create_renewal_provisioner
+sync_provisioner renewals device.tpl
 
 chown -R step:step "$STEPPATH"
 echo "CA готов"

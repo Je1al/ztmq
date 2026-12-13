@@ -43,7 +43,7 @@ flowchart LR
 | [broker-plugin/](broker-plugin/) | Плагин авторизации для Mosquitto, C |
 | [policies/](policies/) | Политики OPA и их тесты, Rego |
 | [trust-service/](trust-service/) | Расчёт trust score, Go |
-| [identity-service/](identity-service/) | Реестр сертификатов и отзыв, Go |
+| [identity-service/](identity-service/) | Реестр, отзыв и обновление сертификатов, Go |
 | [emulator/](emulator/) | Эмулятор устройств: нагрузка и атаки, Python |
 | [firmware/](firmware/) | Прошивка ESP32, PlatformIO |
 | [deploy/](deploy/) | Docker Compose, PKI, позже Kubernetes |
@@ -67,7 +67,9 @@ flowchart LR
 - [x] Замеры скорости и сравнение со статическими ACL
 - [x] Эффективность против атак
 - [x] Реестр сертификатов и мгновенный отзыв
-- [ ] Автоматическая ротация сертификатов
+- [x] Обновление сертификата с разрешения политики
+- [ ] Обнаружение кражи ключа при обновлении
+- [ ] Автоматическая ротация без участия человека
 
 ## Быстрый старт
 

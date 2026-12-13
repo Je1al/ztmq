@@ -3,13 +3,16 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"time"
 )
 
-// OPA записывает реестр в память OPA через её Unix-сокет.
+// OPA обращается к OPA через её Unix-сокет: записывает реестр и спрашивает решения.
 type OPA struct {
 	client *http.Client
 }
@@ -40,4 +43,50 @@ func (o *OPA) Publish(ctx context.Context, document []byte) error {
 		return fmt.Errorf("OPA ответила %s", response.Status)
 	}
 	return nil
+}
+
+// Subject - клиент, о котором спрашиваем. Все поля взяты из его проверенного сертификата.
+type Subject struct {
+	ID           string `json:"id"`
+	Role         string `json:"role"`
+	CertSerial   string `json:"cert_serial"`
+	CertNotAfter int64  `json:"cert_not_after"`
+}
+
+// MayRenew спрашивает политику, можно ли клиенту обновить сертификат, и возвращает причину.
+// Любой непонятный ответ - ошибка, а не разрешение.
+func (o *OPA) MayRenew(ctx context.Context, subject Subject) (bool, string, error) {
+	body, err := json.Marshal(map[string]any{"input": map[string]any{"action": "renew", "client": subject}})
+	if err != nil {
+		return false, "", err
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://opa/v1/data/ztmq/authz/decision", bytes.NewReader(body))
+	if err != nil {
+		return false, "", err
+	}
+	response, err := o.client.Do(request)
+	if err != nil {
+		return false, "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return false, "", fmt.Errorf("OPA ответила %s", response.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 4096))
+	if err != nil {
+		return false, "", err
+	}
+	var answer struct {
+		Result struct {
+			Allow  *bool  `json:"allow"`
+			Reason string `json:"reason"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return false, "", err
+	}
+	if answer.Result.Allow == nil {
+		return false, "", errors.New("в ответе OPA нет решения")
+	}
+	return *answer.Result.Allow, answer.Result.Reason, nil
 }

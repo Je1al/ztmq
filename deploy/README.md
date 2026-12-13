@@ -65,6 +65,7 @@ flowchart TD
     I -->|провижинер services| B[Брокер<br/>только serverAuth, 24 ч]
     I -->|провижинер devices| D[Устройства<br/>OU=device, clientAuth, 24 ч]
     I -->|провижинер operators| O[Операторы<br/>OU=operator, clientAuth, 24 ч]
+    I -->|провижинер renewals<br/>через identity-сервис| D
 ```
 
 ## Где что лежит
@@ -77,21 +78,15 @@ flowchart TD
 | Том `identity-state` | Реестр сертификатов и отзывы | нет, но изменение отменит отзыв |
 | Том `pki-issuer` | Пароли провижинеров, корневой сертификат | да |
 | `deploy/certs/ca/root_ca.crt` | Корневой сертификат | нет |
-| `deploy/certs/broker/`, `deploy/certs/devices/<id>/`, `deploy/certs/operators/<имя>/` | `tls.crt` и закрытый ключ `tls.key` | ключ: да |
+| Том `renewal-key` | Ключ, которым identity-сервис просит CA обновить сертификат | да |
+| `deploy/certs/broker/`, `deploy/certs/identity/`, `deploy/certs/devices/<id>/`, `deploy/certs/operators/<имя>/` | `tls.crt` и закрытый ключ `tls.key` | ключ: да |
 
 Папка `deploy/certs/` в Git не попадает.
 
 ## Изменение шаблонов сертификатов
 
-Шаблоны из [pki/templates/](pki/templates/) попадают в CA при его запуске. После правки:
-
-```bash
-make down
-```
-
-```bash
-make up
-```
+Шаблоны из [pki/templates/](pki/templates/) попадают в CA при его запуске. После правки
+нужен `make up`: он заметит изменения и перезапустит CA.
 
 ## Сброс PKI
 

@@ -20,10 +20,13 @@ services:
       - ca-data:/home/step
       - ca-root-offline:/offline
       - pki-issuer:/issuer
+      - renewal-key:/renewal
 
   # Удостоверяющий центр. Порт на хост не публикуем: он нужен только внутри сети.
   step-ca:
     image: *step-image
+    labels:
+      ztmq.config: ${PKI_HASH:-} # меняется вместе с шаблонами и правилами выпуска, см. Makefile
     depends_on:
       ca-init:
         condition: service_completed_successfully
@@ -120,14 +123,17 @@ services:
       - trust-state:/var/lib/trust
 
   # Реестр действующих сертификатов: без записи в нём сертификат не действует, даже если
-  # его подписал наш CA. Сети нет, управляется командами make revoke и make reissue.
+  # его подписал наш CA. Управляется командами make revoke и make reissue. Через порт 8444
+  # устройства обновляют свои сертификаты, для этого сервису нужны сети устройств и CA.
   identity:
     build: ../identity-service
     image: ztmq-identity
-    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
-    network_mode: none
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}" # владелец своего закрытого ключа
+    networks: [mqtt, pki]
     depends_on:
       opa:
+        condition: service_healthy
+      step-ca:
         condition: service_healthy
     restart: unless-stopped
     read_only: true
@@ -142,6 +148,9 @@ services:
       - identity-socket:/run/identity
       - opa-socket:/run/opa
       - identity-state:/var/lib/identity
+      - renewal-key:/run/renewal:ro
+      - ./certs/ca:/certs/ca:ro
+      - ./certs/identity:/certs/identity:ro
 
   # MQTT-брокер с плагином авторизации. Работает без root и без лишних прав;
   # сертификаты создаёт make certs.
@@ -194,11 +203,13 @@ services:
     volumes:
       - trust-socket:/run/trust
 
-  # Тесты отзыва. Отзывают и возвращают клиентов сами, поэтому имеют доступ к реестру.
+  # Тесты отзыва и обновления. Отзывают и возвращают клиентов сами, поэтому имеют доступ
+  # к реестру.
   identity-check:
     extends: emulator
     profiles: [tools]
-    command: ["-m", "unittest", "-v", "test_revocation"]
+    command: ["-m", "unittest", "-v", "test_revocation", "test_renewal"]
+    tmpfs: [/tmp] # сюда тесты кладут новые ключи
     volumes:
       - identity-socket:/run/identity
       - trust-socket:/run/trust
@@ -291,6 +302,7 @@ volumes:
   ca-data: # промежуточный ключ CA, его пароль и база выпущенных сертификатов
   ca-root-offline: # ключ корневого CA; работающему step-ca недоступен
   pki-issuer: # корневой сертификат и пароли провижинеров, но не ключи CA
+  renewal-key: # ключ, которым identity-сервис просит CA обновить сертификат устройства
   trust-state: # доверие и нормы устройств, переживает перезапуски
   identity-state: # реестр сертификатов и отзывы, переживает перезапуски
   go-cache: # чтобы не пересобирать Go каждый раз

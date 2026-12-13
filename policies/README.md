@@ -21,6 +21,9 @@
 
 Всё остальное запрещено. `receive` значит, что брокер собирается доставить сообщение клиенту.
 
+Ещё одно действие, `renew`, разрешено только роли `device`: об обновлении сертификата
+спрашивает [identity-сервис](../identity-service/README.md). Топика в таком запросе нет.
+
 Права устройства зависят ещё и от доверия, которое записывает
 [trust-сервис](../trust-service/README.md):
 
@@ -49,8 +52,8 @@
 ```
 
 Причины отказа: `invalid_client_id`, `certificate_expired`, `registry_unknown`,
-`certificate_revoked`, `certificate_not_registered`, `topic_not_permitted`, `trust_unknown`,
-`low_trust`.
+`certificate_revoked`, `certificate_not_registered`, `topic_not_permitted`,
+`renewal_not_permitted`, `trust_unknown`, `low_trust`.
 
 ## Файлы
 

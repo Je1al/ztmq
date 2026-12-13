@@ -3,6 +3,7 @@ package registry
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
@@ -150,6 +151,64 @@ func TestSameCertificateTwiceChangesNothing(t *testing.T) {
 	}
 	if after := r.Access()["device-001"].Certificates; !maps.Equal(before, after) {
 		t.Errorf("было %v, стало %v", before, after)
+	}
+}
+
+func TestRenewReplacesCertificate(t *testing.T) {
+	r := enrolled(t, cert("device-001", "a1", start))
+	later := start.Add(16 * time.Hour)
+	if err := r.Renew("a1", cert("device-001", "b2", later), later); err != nil {
+		t.Fatal(err)
+	}
+	if !accepted(r, "device-001", "b2", later) || !accepted(r, "device-001", "a1", later) {
+		t.Error("сразу после обновления должны действовать оба сертификата")
+	}
+	if accepted(r, "device-001", "a1", later.Add(overlap)) {
+		t.Error("старый сертификат не погас")
+	}
+}
+
+func TestRenewalIsRefused(t *testing.T) {
+	later := start.Add(time.Hour)
+	for name, c := range map[string]struct {
+		prepare func(*Registry)
+		client  string
+		parent  string
+		want    error
+	}{
+		"клиента нет в реестре":      {func(*Registry) {}, "device-009", "a1", ErrUnknown},
+		"сертификата нет в реестре":  {func(*Registry) {}, "device-001", "ff", ErrStale},
+		"сертификат другого клиента": {func(r *Registry) { r.Enroll(cert("device-002", "c3", start), start) }, "device-001", "c3", ErrStale},
+		"старый уже погас":           {func(r *Registry) { r.Enroll(cert("device-001", "b2", start), start) }, "device-001", "a1", ErrStale},
+		"клиент отозван":             {func(r *Registry) { r.Revoke("device-001", "", start) }, "device-001", "a1", ErrRevoked},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := enrolled(t, cert("device-001", "a1", start))
+			c.prepare(r)
+			if err := r.Renew(c.parent, cert(c.client, "new", later), later); !errors.Is(err, c.want) {
+				t.Errorf("получено %v, ожидалось %v", err, c.want)
+			}
+			if accepted(r, c.client, "new", later) {
+				t.Error("новый сертификат попал в реестр")
+			}
+		})
+	}
+}
+
+func TestRenewalsAreLimited(t *testing.T) {
+	r := enrolled(t, cert("device-001", "s0", start))
+	var err error
+	renewed := 0
+	for ; renewed < 20 && err == nil; renewed++ {
+		err = r.Renew(fmt.Sprintf("s%d", renewed), cert("device-001", fmt.Sprintf("s%d", renewed+1), start), start)
+	}
+	if !errors.Is(err, ErrTooMany) || renewed != maxAccepted {
+		t.Errorf("после %d обновлений подряд: %v", renewed, err)
+	}
+	// Когда прежние погаснут, обновляться снова можно.
+	later := start.Add(overlap)
+	if err := r.Renew(fmt.Sprintf("s%d", maxAccepted-1), cert("device-001", "x", later), later); err != nil {
+		t.Errorf("через %v: %v", overlap, err)
 	}
 }
 

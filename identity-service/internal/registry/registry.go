@@ -16,11 +16,17 @@ import (
 
 const stateVersion = 1
 
+// maxAccepted - сколько сертификатов одного клиента могут действовать одновременно при
+// обновлении. Не даёт запрашивать новые сертификаты без конца.
+const maxAccepted = 5
+
 // Ошибки, которые различает вызывающий.
 var (
 	ErrUnknown = errors.New("такого клиента нет в реестре")
 	ErrRevoked = errors.New("клиент отозван")
 	ErrExpired = errors.New("срок сертификата уже истёк")
+	ErrStale   = errors.New("сертификат, который обновляют, больше не действует")
+	ErrTooMany = errors.New("слишком частые обновления")
 )
 
 // Registry - реестр. Одновременно им может пользоваться только одна горутина.
@@ -76,6 +82,39 @@ func (r *Registry) Enroll(certificate Certificate, now time.Time) error {
 	c.Certificates[certificate.Serial] = certificate.NotAfter.Unix()
 	c.Current = certificate.Serial
 	return nil
+}
+
+// CheckRenewal проверяет, можно ли обновить сертификат parent клиента client.
+func (r *Registry) CheckRenewal(client, parent string, now time.Time) error {
+	c, ok := r.clients[client]
+	if !ok {
+		return ErrUnknown
+	}
+	if c.Revocation != nil {
+		return ErrRevoked
+	}
+	accepted := 0
+	for _, until := range c.Certificates {
+		if now.Unix() < until {
+			accepted++
+		}
+	}
+	if now.Unix() >= c.Certificates[parent] {
+		return ErrStale
+	}
+	if accepted >= maxAccepted {
+		return ErrTooMany
+	}
+	return nil
+}
+
+// Renew заменяет сертификат parent новым. Условия проверяет заново: пока новый сертификат
+// выпускали, клиента могли отозвать.
+func (r *Registry) Renew(parent string, next Certificate, now time.Time) error {
+	if err := r.CheckRenewal(next.Client, parent, now); err != nil {
+		return err
+	}
+	return r.Enroll(next, now)
 }
 
 // Restore возвращает клиента после отзыва. Действует только новый сертификат: прежние могли

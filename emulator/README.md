@@ -41,6 +41,7 @@ make command ID=device-001 CMD='{"led": "on"}'
 | [client.py](client.py) | Общее подключение по mTLS |
 | [device.py](device.py) | Устройство |
 | [console.py](console.py) | Оператор |
+| [renewal.py](renewal.py) | Обновление сертификата |
 
 ## Топики
 
@@ -75,7 +76,8 @@ make command ID=device-001 CMD='{"led": "on"}'
 Смену прав вместе с доверием проверяет [test_levels.py](test_levels.py), доверие в нём
 задаёт сам тест.
 
-Отзыв и реестр сертификатов проверяет [test_revocation.py](test_revocation.py).
+Отзыв и реестр сертификатов проверяет [test_revocation.py](test_revocation.py), обновление
+[test_renewal.py](test_renewal.py).
 
 Оценку поведения проверяет [test_trust.py](test_trust.py): флуд, разведка чужих топиков и один ключ
 у двоих идут через настоящий брокер.

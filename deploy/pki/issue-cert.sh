@@ -1,12 +1,13 @@
 #!/bin/bash
 # Выпускает сертификат и ключ на 24 часа:
 #   issue-cert.sh broker            -> certs/broker/
+#   issue-cert.sh identity          -> certs/identity/
 #   issue-cert.sh device <id>       -> certs/devices/<id>/
 #   issue-cert.sh operator <имя>    -> certs/operators/<имя>/
 set -euo pipefail
 umask 077
 
-usage() { echo "Использование: issue-cert.sh broker | device <id> | operator <имя>" >&2; exit 2; }
+usage() { echo "Использование: issue-cert.sh broker | identity | device <id> | operator <имя>" >&2; exit 2; }
 
 case "${1:-}" in
   broker)
@@ -14,6 +15,11 @@ case "${1:-}" in
     name=mosquitto provisioner=services dir=/certs/broker
     # Имена, по которым клиенты обращаются к брокеру: из сети Compose и с хоста.
     sans=(--san mosquitto --san localhost --san 127.0.0.1)
+    ;;
+  identity)
+    [ $# -eq 1 ] || usage
+    name=identity provisioner=services dir=/certs/identity
+    sans=(--san identity --san localhost --san 127.0.0.1)
     ;;
   device)
     [ $# -eq 2 ] || usage
