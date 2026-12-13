@@ -20,6 +20,10 @@ const stateVersion = 1
 // обновлении. Не даёт запрашивать новые сертификаты без конца.
 const maxAccepted = 5
 
+// History - сколько после окончания срока помним, на что заменили сертификат. Если хозяина
+// обокрали, пока он был выключен, кража обнаружится, когда он вернётся в этот срок.
+const History = 7 * 24 * time.Hour
+
 // Ошибки, которые различает вызывающий.
 var (
 	ErrUnknown = errors.New("такого клиента нет в реестре")
@@ -43,6 +47,8 @@ type record struct {
 	// Current - номер последнего выпущенного сертификата.
 	Current    string      `json:"current"`
 	Revocation *Revocation `json:"revocation,omitempty"`
+	// Renewals: номер прежнего сертификата и на что его заменили.
+	Renewals map[string]Renewal `json:"renewals,omitempty"`
 }
 
 // Revocation - отзыв клиента.
@@ -108,17 +114,81 @@ func (r *Registry) CheckRenewal(client, parent string, now time.Time) error {
 	return nil
 }
 
-// Renew заменяет сертификат parent новым. Условия проверяет заново: пока новый сертификат
-// выпускали, клиента могли отозвать.
-func (r *Registry) Renew(parent string, next Certificate, now time.Time) error {
-	if err := r.CheckRenewal(next.Client, parent, now); err != nil {
-		return err
+// Renewal - состоявшееся обновление: кто и на что заменил сертификат.
+type Renewal struct {
+	Key    string    `json:"key"`    // отпечаток нового открытого ключа
+	Serial string    `json:"serial"` // номер нового сертификата
+	At     time.Time `json:"at"`
+	From   string    `json:"from"` // адрес, с которого пришёл запрос
+	// Chain - выданная цепочка, на случай если ответ не дошёл до устройства. Хранится,
+	// пока новый сертификат действует.
+	Chain string `json:"chain,omitempty"`
+	// ExpiresAt - конец срока нового сертификата, Unix-время.
+	ExpiresAt int64 `json:"expires_at"`
+}
+
+// Reuse - доказательство кражи: один сертификат пытались обновить с двумя разными ключами.
+type Reuse struct {
+	Parent string
+	First  Renewal
+}
+
+func (r Reuse) Error() string {
+	return fmt.Sprintf("сертификат %.12s уже обновили с другим ключом %s с адреса %s",
+		r.Parent, r.First.At.UTC().Format(time.DateTime), r.First.From)
+}
+
+// Renewed ищет прошлое обновление сертификата parent.
+//
+// Каждый сертификат обновляют один раз. Если приходит второй запрос с тем же новым ключом,
+// это то же устройство, до которого не дошёл ответ: возвращаем выданную тогда цепочку.
+// Если ключ другой, значит, прежний ключ есть у двоих, и возвращаем Reuse. Кто из них вор,
+// узнать нельзя.
+//
+// Пустая цепочка без ошибки значит, что этот сертификат ещё не обновляли.
+func (r *Registry) Renewed(client, parent, key string) (string, error) {
+	c, ok := r.clients[client]
+	if !ok {
+		return "", nil
 	}
-	return r.Enroll(next, now)
+	if c.Revocation != nil {
+		return "", ErrRevoked
+	}
+	previous, ok := c.Renewals[parent]
+	if !ok {
+		return "", nil
+	}
+	if previous.Key != key {
+		return "", Reuse{Parent: parent, First: previous}
+	}
+	return previous.Chain, nil
+}
+
+// Renew заменяет сертификат parent новым и запоминает это. Все условия проверяет заново: пока
+// новый сертификат выпускали, клиента могли отозвать или обновить с другим ключом.
+// Возвращает цепочку, которую нужно отдать устройству.
+func (r *Registry) Renew(parent string, next Certificate, renewal Renewal, now time.Time) (string, error) {
+	if chain, err := r.Renewed(next.Client, parent, renewal.Key); chain != "" || err != nil {
+		return chain, err
+	}
+	if err := r.CheckRenewal(next.Client, parent, now); err != nil {
+		return "", err
+	}
+	if err := r.Enroll(next, now); err != nil {
+		return "", err
+	}
+	renewal.Serial, renewal.At, renewal.ExpiresAt = next.Serial, now, next.NotAfter.Unix()
+	c := r.clients[next.Client]
+	if c.Renewals == nil {
+		c.Renewals = map[string]Renewal{}
+	}
+	c.Renewals[parent] = renewal
+	return renewal.Chain, nil
 }
 
 // Restore возвращает клиента после отзыва. Действует только новый сертификат: прежние могли
-// быть украдены.
+// быть украдены. История обновлений тоже начинается заново, иначе вор со старым ключом мог бы
+// вызвать новый отзыв.
 func (r *Registry) Restore(certificate Certificate, now time.Time) error {
 	if !now.Before(certificate.NotAfter) {
 		return ErrExpired
@@ -148,15 +218,26 @@ func (r *Registry) Revoke(client, reason string, now time.Time) error {
 	return nil
 }
 
-// Prune забывает клиентов, у которых истекли все сертификаты. Отозванных помнит всегда.
+// Prune забывает то, что больше не понадобится: выданные цепочки с истёкшим сроком, старую
+// историю и клиентов, у которых не осталось ни сертификатов, ни истории. Отозванных помнит
+// всегда.
 func (r *Registry) Prune(now time.Time) {
 	maps.DeleteFunc(r.clients, func(_ string, c *record) bool {
+		for parent, renewal := range c.Renewals {
+			switch expires := time.Unix(renewal.ExpiresAt, 0); {
+			case !now.Before(expires.Add(History)):
+				delete(c.Renewals, parent)
+			case !now.Before(expires):
+				renewal.Chain = ""
+				c.Renewals[parent] = renewal
+			}
+		}
 		for _, until := range c.Certificates {
 			if now.Unix() < until {
 				return false
 			}
 		}
-		return c.Revocation == nil
+		return c.Revocation == nil && len(c.Renewals) == 0
 	})
 }
 
@@ -214,7 +295,10 @@ type Saved struct {
 func (r *Registry) Save() Saved {
 	saved := Saved{Version: stateVersion, Clients: make(map[string]record, len(r.clients))}
 	for id, c := range r.clients {
-		saved.Clients[id] = record{Certificates: maps.Clone(c.Certificates), Current: c.Current, Revocation: c.Revocation}
+		saved.Clients[id] = record{
+			Certificates: maps.Clone(c.Certificates), Current: c.Current,
+			Revocation: c.Revocation, Renewals: maps.Clone(c.Renewals),
+		}
 	}
 	return saved
 }
@@ -229,7 +313,7 @@ func Load(saved Saved, overlap time.Duration) (*Registry, error) {
 		if _, ok := c.Certificates[c.Current]; id == "" || !ok {
 			return nil, fmt.Errorf("клиент %q: нет действующего сертификата", id)
 		}
-		r.clients[id] = &record{Certificates: c.Certificates, Current: c.Current, Revocation: c.Revocation}
+		r.clients[id] = &record{Certificates: c.Certificates, Current: c.Current, Revocation: c.Revocation, Renewals: c.Renewals}
 	}
 	return r, nil
 }

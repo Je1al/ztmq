@@ -38,7 +38,8 @@ short_lived() {
 later=$(( $(date +%s) + 3600 ))
 for id in device-calm device-flood device-new device-scan device-shared device-steady \
     device-revoked device-replaced device-returned \
-    device-renewing device-renew-bad device-renew-revoked; do
+    device-renewing device-renew-bad device-renew-revoked \
+    device-stolen device-stolen-late device-repeat; do
   short_lived "$id" "$id" "$later"
 done
 short_lived operator-revoked operator-revoked "$later" operators
@@ -46,6 +47,7 @@ short_lived operator-revoked operator-revoked "$later" operators
 # Вторые сертификаты тех же устройств и сертификат, которого в реестре нет совсем.
 short_lived device-replaced-new device-replaced "$later"
 short_lived device-returned-new device-returned "$later"
+short_lived device-stolen-new device-stolen "$later"
 short_lived device-unregistered device-unregistered "$later"
 
 # Уже истёкший сертификат CA тоже не выпустит, просто ждём.
@@ -58,7 +60,7 @@ short_lived expiring device-expiring "$expires_at"
 echo "$expires_at" > "$tmp/expiring/expires_at"
 
 cat "$tmp"/device-{calm,flood,new,scan,shared,steady,revoked,replaced,returned}/tls.crt \
-  "$tmp"/device-{renewing,renew-bad,renew-revoked}/tls.crt \
+  "$tmp"/device-{renewing,renew-bad,renew-revoked,stolen,stolen-late,repeat}/tls.crt \
   "$tmp"/{operator-revoked,expiring}/tls.crt > "$tmp/enroll.pem"
 
 mkdir -p /certs/test

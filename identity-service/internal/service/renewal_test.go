@@ -21,9 +21,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Je1al/ztmq/identity-service/internal/registry"
 )
 
 // testCA - удостоверяющий центр для тестов. Он же играет роль step-ca.
@@ -75,7 +78,7 @@ func (ca *testCA) issue(name, role string, public crypto.PublicKey, usage x509.E
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(ca.serial.Add(1)),
 		Subject:      pkix.Name{CommonName: name, OrganizationalUnit: []string{role}}, DNSNames: []string{name},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: notAfter,
+		NotBefore: notAfter.Add(-25 * time.Hour), NotAfter: notAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, ca.certificate, public, ca.key)
@@ -366,12 +369,167 @@ func TestOnlyClientsOfOurCAConnect(t *testing.T) {
 	for name, d := range map[string]identity{
 		"без сертификата":    {},
 		"чужой CA":           f.parse(other.issue("device-001", "device", &key.PublicKey, x509.ExtKeyUsageClientAuth, time.Now().Add(time.Hour)), key),
-		"истёк":              f.identity("device-001", "device", x509.ExtKeyUsageClientAuth, time.Now().Add(-time.Minute)),
+		"истёк давно":        f.identity("device-001", "device", x509.ExtKeyUsageClientAuth, time.Now().Add(-registry.History-time.Minute)),
 		"сертификат сервера": f.identity("device-001", "device", x509.ExtKeyUsageServerAuth, time.Now().Add(time.Hour)),
 	} {
 		if code, body, err := f.post(d, csr(t, "device-001", newKey(t), nil)); err == nil {
 			t.Errorf("%s: получен ответ %d %s", name, code, body)
 		}
+	}
+}
+
+// --- Кража ключа ---
+
+// assertStolen: клиент отозван, а причина объясняет, что произошло.
+func (f *renewalFixture) assertStolen(client string) {
+	f.t.Helper()
+	for _, state := range f.service.registry.Snapshot(time.Now()) {
+		if state.Client == client {
+			if state.Revocation == nil || !strings.HasPrefix(state.Revocation.Reason, "кража ключа") {
+				f.t.Errorf("клиент не отозван за кражу: %+v", state.Revocation)
+			}
+			return
+		}
+	}
+	f.t.Errorf("клиента %s нет в реестре", client)
+}
+
+func (f *renewalFixture) renew(d identity) (identity, int, string) {
+	f.t.Helper()
+	key := newKey(f.t)
+	code, body, err := f.post(d, csr(f.t, d.name, key, nil))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if code != http.StatusOK {
+		return identity{}, code, strings.TrimSpace(body)
+	}
+	return f.parse([]byte(body), key), code, ""
+}
+
+// У вора копия сертификата и ключа. Неважно, кто обновится первым.
+func TestStolenKeyIsDetected(t *testing.T) {
+	f := newRenewalFixture(t)
+	device := f.device("device-001")
+	bystander := f.device("device-002")
+
+	first, code, _ := f.renew(device)
+	if code != http.StatusOK || !f.accepted(first) {
+		t.Fatalf("первое обновление: %d", code)
+	}
+	signed := f.ca.signed.Load()
+	if _, code, reason := f.renew(device); code != http.StatusForbidden || reason != "certificate_revoked" {
+		t.Errorf("второе обновление: %d %s", code, reason)
+	}
+	if f.ca.signed.Load() != signed {
+		t.Error("вторым запросом CA не должен был заниматься")
+	}
+	f.assertStolen("device-001")
+	if f.accepted(first) || f.accepted(device) {
+		t.Error("после кражи действует один из сертификатов")
+	}
+	if _, code, _ := f.renew(first); code != http.StatusForbidden {
+		t.Errorf("тот, кто обновился первым, получил ещё один сертификат: %d", code)
+	}
+	if !f.accepted(bystander) {
+		t.Error("пострадало другое устройство")
+	}
+}
+
+// Хозяин был выключен дольше срока сертификата, вор за это время обновился.
+func TestExpiredCertificateRevealsThief(t *testing.T) {
+	f := newRenewalFixture(t)
+	// Часы сервиса отстают на два часа: сертификат, который на самом деле истёк час назад,
+	// для него ещё действует.
+	f.service.now = func() time.Time { return time.Now().Add(-2 * time.Hour) }
+	device := f.identity("device-001", "device", x509.ExtKeyUsageClientAuth, time.Now().Add(-time.Hour))
+	f.enroll("", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: device.tls.Certificate[0]})))
+	thief, code, reason := f.renew(device)
+	if code != http.StatusOK || !f.accepted(thief) {
+		t.Fatalf("вор не обновился: %d %s", code, reason)
+	}
+
+	// Прошло два часа, хозяин включился с просроченным сертификатом.
+	f.service.now = time.Now
+	if _, code, reason := f.renew(device); code != http.StatusForbidden || reason != "certificate_revoked" {
+		t.Errorf("хозяин вернулся: %d %s", code, reason)
+	}
+	f.assertStolen("device-001")
+	if f.accepted(thief) {
+		t.Error("сертификат вора ещё действует")
+	}
+}
+
+// Просроченный сертификат, который никто не обновлял, ничего не даёт и ничему не вредит.
+func TestExpiredCertificateGivesNothing(t *testing.T) {
+	f := newRenewalFixture(t)
+	device := f.device("device-001")
+	expired := f.identity("device-001", "device", x509.ExtKeyUsageClientAuth, time.Now().Add(-time.Hour))
+	if _, code, reason := f.renew(expired); code != http.StatusForbidden || reason != "certificate_expired" {
+		t.Errorf("просроченный сертификат: %d %s", code, reason)
+	}
+	if f.ca.signed.Load() != 0 || f.policy.subject.ID != "" {
+		t.Error("просроченный сертификат дошёл до политики или CA")
+	}
+	if !f.accepted(device) {
+		t.Error("пострадал действующий сертификат")
+	}
+}
+
+// Ответ потерялся, устройство повторяет запрос с тем же ключом. Наказывать не за что.
+func TestLostAnswerCanBeRepeated(t *testing.T) {
+	f := newRenewalFixture(t)
+	device := f.device("device-001")
+	key := newKey(t)
+	_, first, _ := f.post(device, csr(t, "device-001", key, nil))
+	// Сам запрос может отличаться, важен только ключ.
+	for range 3 {
+		code, again, err := f.post(device, csr(t, "device-001", key, nil))
+		if code != http.StatusOK || again != first || err != nil {
+			t.Fatalf("повтор: %d %v", code, err)
+		}
+	}
+	if f.ca.signed.Load() != 1 {
+		t.Errorf("CA выпустил %d сертификатов вместо одного", f.ca.signed.Load())
+	}
+	if !f.accepted(f.parse([]byte(first), key)) {
+		t.Error("сертификат не принимается")
+	}
+}
+
+// Два запроса одновременно: проверка и запись не должны разойтись.
+func TestSimultaneousRenewals(t *testing.T) {
+	for name, same := range map[string]bool{"тот же ключ": true, "разные ключи": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newRenewalFixture(t)
+			device := f.device("device-001")
+			// Оба запроса проходят первую проверку и встречаются у CA.
+			var waiting sync.WaitGroup
+			waiting.Add(2)
+			f.ca.before = func() { waiting.Done(); waiting.Wait() }
+			key := newKey(t)
+			codes, bodies := make([]int, 2), make([]string, 2)
+			var done sync.WaitGroup
+			for n := range 2 {
+				own := key
+				if !same && n == 1 {
+					own = newKey(t)
+				}
+				request := csr(t, "device-001", own, nil)
+				done.Go(func() { codes[n], bodies[n], _ = f.post(device, request) })
+			}
+			done.Wait()
+			if same {
+				if codes[0] != http.StatusOK || codes[1] != http.StatusOK || bodies[0] != bodies[1] {
+					t.Errorf("ответы %v, сертификаты совпали: %v", codes, bodies[0] == bodies[1])
+				}
+				return
+			}
+			if codes[0]+codes[1] != http.StatusOK+http.StatusForbidden {
+				t.Errorf("ответы %v", codes)
+			}
+			f.assertStolen("device-001")
+		})
 	}
 }
 

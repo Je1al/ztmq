@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -41,6 +42,10 @@ type Signer interface {
 // Устройство подключается по mTLS с действующим сертификатом и присылает запрос (CSR)
 // с новым ключом. Имя и роль берутся только из сертификата. По смыслу это simplereenroll
 // из протокола EST (RFC 7030), но с PEM вместо PKCS#7.
+//
+// Каждый сертификат обновляется один раз. Повтор с тем же новым ключом получает тот же ответ,
+// поэтому устройство должно сохранить новый ключ до отправки запроса. Запрос с другим ключом
+// доказывает, что прежний ключ есть у двоих, и клиент отзывается.
 type Renewals struct {
 	service *Service
 	decider Decider
@@ -75,29 +80,44 @@ func (r *Renewals) Handler() http.Handler {
 			http.Error(w, "запрос слишком большой", http.StatusBadRequest)
 			return
 		}
-		chain, err := r.renew(request.Context(), current, body)
+		from, _, err := net.SplitHostPort(request.RemoteAddr)
+		if err != nil {
+			from = request.RemoteAddr
+		}
+		chain, err := r.renew(request.Context(), current, body, from)
 		if err != nil {
 			refused := refusal{http.StatusServiceUnavailable, "обновление временно недоступно"}
 			errors.As(err, &refused)
 			// Подробности видит только администратор: устройству они ни к чему.
-			r.service.log.Warn("обновление отклонено", "client", current.Subject.CommonName, "status", refused.status, "error", err)
+			r.service.log.Warn("обновление отклонено", "client", current.Subject.CommonName, "from", from, "status", refused.status, "error", err)
 			http.Error(w, refused.reason, refused.status)
 			return
 		}
 		w.Header().Set("Content-Type", "application/pem-certificate-chain")
-		if _, err := w.Write(chain); err != nil {
+		if _, err := io.WriteString(w, chain); err != nil {
 			r.service.log.Warn("сертификат не отправлен", "client", current.Subject.CommonName, "error", err)
 		}
 	})
 	return mux
 }
 
-func (r *Renewals) renew(ctx context.Context, current *x509.Certificate, body []byte) ([]byte, error) {
+func (r *Renewals) renew(ctx context.Context, current *x509.Certificate, body []byte, from string) (string, error) {
 	name, parent := current.Subject.CommonName, hex.EncodeToString(current.SerialNumber.Bytes())
 
 	csr, err := checkCSR(body, name, current)
 	if err != nil {
-		return nil, refusal{http.StatusBadRequest, err.Error()}
+		return "", refusal{http.StatusBadRequest, err.Error()}
+	}
+
+	// Прежде всего: не обновляли ли этот сертификат раньше. Это видно и по просроченному:
+	// прав он не даёт, но может выдать вора, который обновился, пока хозяин был выключен.
+	digest := sha256.Sum256(csr.RawSubjectPublicKeyInfo)
+	key := hex.EncodeToString(digest[:])
+	if chain, err := r.service.renewed(ctx, name, parent, key, from); chain != "" || err != nil {
+		return chain, registryRefusal(err)
+	}
+	if !r.service.now().Before(current.NotAfter) {
+		return "", refusal{http.StatusForbidden, "certificate_expired"}
 	}
 
 	subject := Subject{ID: name, CertSerial: parent, CertNotAfter: current.NotAfter.Unix()}
@@ -106,37 +126,38 @@ func (r *Renewals) renew(ctx context.Context, current *x509.Certificate, body []
 	}
 	allowed, reason, err := r.decider.MayRenew(ctx, subject)
 	if err != nil {
-		return nil, fmt.Errorf("нет решения: %w", err)
+		return "", fmt.Errorf("нет решения: %w", err)
 	}
 	if !allowed {
-		return nil, refusal{http.StatusForbidden, reason}
+		return "", refusal{http.StatusForbidden, reason}
 	}
 	// Проверяем до обращения к CA, чтобы частые запросы не нагружали его.
 	if err := r.service.checkRenewal(name, parent); err != nil {
-		return nil, registryRefusal(err)
+		return "", registryRefusal(err)
 	}
 
 	select {
 	case r.signing <- struct{}{}:
 		defer func() { <-r.signing }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return "", ctx.Err()
 	}
 	chain, err := r.signer.Sign(ctx, name, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr.Raw}))
 	if err != nil {
-		return nil, fmt.Errorf("сертификат не выпущен: %w", err)
+		return "", fmt.Errorf("сертификат не выпущен: %w", err)
 	}
 	issued, err := registry.ParseCertificates(chain)
 	if err != nil {
-		return nil, fmt.Errorf("CA вернул непонятный сертификат: %w", err)
+		return "", fmt.Errorf("CA вернул непонятный сертификат: %w", err)
 	}
 	if len(issued) != 1 || issued[0].Client != name {
-		return nil, fmt.Errorf("CA вернул чужой сертификат: %+v", issued)
+		return "", fmt.Errorf("CA вернул чужой сертификат: %+v", issued)
 	}
-	if err := r.service.renew(ctx, parent, issued[0]); err != nil {
-		return nil, registryRefusal(err)
+	answer, err := r.service.renew(ctx, parent, issued[0], registry.Renewal{Key: key, From: from, Chain: string(chain)})
+	if err != nil {
+		return "", registryRefusal(err)
 	}
-	return chain, nil
+	return answer, nil
 }
 
 // registryRefusal переводит отказ реестра в ответ устройству. Остальные ошибки оставляет как
@@ -182,14 +203,38 @@ func checkCSR(data []byte, name string, current *x509.Certificate) (*x509.Certif
 	return csr, nil
 }
 
+// verifyClient проверяет цепочку сертификата клиента до нашего CA. Срок здесь прощается, если
+// истёк не раньше registry.History назад: просроченный сертификат прав не даёт (это проверяет
+// renew), но по нему можно обнаружить кражу.
+func verifyClient(roots *x509.CertPool) func(tls.ConnectionState) error {
+	return func(state tls.ConnectionState) error {
+		leaf, rest := state.PeerCertificates[0], state.PeerCertificates[1:]
+		at := time.Now()
+		if at.After(leaf.NotAfter) && at.Before(leaf.NotAfter.Add(registry.History)) {
+			at = leaf.NotAfter
+		}
+		intermediates := x509.NewCertPool()
+		for _, certificate := range rest {
+			intermediates.AddCert(certificate)
+		}
+		_, err := leaf.Verify(x509.VerifyOptions{
+			Roots: roots, Intermediates: intermediates, CurrentTime: at,
+			KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		})
+		return err
+	}
+}
+
 // TLSConfig - настройки приёма запросов: только TLS 1.3 и только клиенты нашего CA.
 // Собственный сертификат читается заново при каждом подключении, поэтому его можно
 // заменить без перезапуска.
 func TLSConfig(certFile, keyFile string, roots *x509.CertPool) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
-		ClientAuth: tls.RequireAndVerifyClientCert,
-		ClientCAs:  roots,
+		// Сертификат обязателен, и владение ключом проверяет сам TLS, а цепочку verifyClient.
+		ClientAuth:       tls.RequireAnyClientCert,
+		VerifyConnection: verifyClient(roots),
+		ClientCAs:        roots,
 		// При возобновлении сессии сертификат клиента предъявляют не заново, см. решение 029.
 		SessionTicketsDisabled: true,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {

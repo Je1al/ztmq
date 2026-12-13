@@ -111,10 +111,14 @@ class RenewalTest(unittest.TestCase):
 
     def test_connection_needs_valid_certificate(self):
         request = create_request("device-001", self.target / "tls.key")
-        for name, folder in (("без сертификата", None), ("чужой CA", TEST / "foreign"), ("истёк", TEST / "expired"),
+        for name, folder in (("без сертификата", None), ("чужой CA", TEST / "foreign"),
                              ("сертификат брокера", CERTS / "broker")):
             with self.subTest(name), self.assertRaises(OSError):  # сюда входят и ошибки TLS
                 send_request(request, CA, folder and folder / "tls.crt", folder and folder / "tls.key")
+
+    def test_expired_certificate_gives_nothing(self):
+        """Подключиться с ним можно, чтобы обнаружить кражу, а обновиться нет."""
+        self.assert_renewal_refused("device-001", TEST / "expired", 403, "certificate_expired")
 
     def test_ca_is_not_reachable_from_device_network(self):
         with self.assertRaises(OSError):

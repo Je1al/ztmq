@@ -208,7 +208,7 @@ services:
   identity-check:
     extends: emulator
     profiles: [tools]
-    command: ["-m", "unittest", "-v", "test_revocation", "test_renewal"]
+    command: ["-m", "unittest", "-v", "test_revocation", "test_renewal", "test_theft"]
     tmpfs: [/tmp] # сюда тесты кладут новые ключи
     volumes:
       - identity-socket:/run/identity

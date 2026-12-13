@@ -244,19 +244,19 @@ func printStatus() error {
 		return err
 	}
 	table := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "КЛИЕНТ\tСОСТОЯНИЕ\tСЕРТИФИКАТ\tДЕЙСТВУЕТ ДО (UTC)\tПРЕЖНИХ ЕЩЁ ПРИНИМАЕТСЯ")
+	fmt.Fprintln(table, "КЛИЕНТ\tСОСТОЯНИЕ\tСЕРТИФИКАТ\tДЕЙСТВУЕТ ДО (UTC)\tПРЕЖНИХ ПРИНИМАЕТСЯ\tОТЗЫВ")
 	for _, c := range states {
-		status := "действует"
+		status, revocation := "действует", "-"
 		if !time.Now().Before(c.ExpiresAt) {
 			status = "срок истёк"
 		}
 		if c.Revocation != nil {
-			status = "ОТОЗВАН " + c.Revocation.At.UTC().Format(time.DateTime)
+			status, revocation = "ОТОЗВАН", c.Revocation.At.UTC().Format(time.DateTime)
 			if c.Revocation.Reason != "" {
-				status += ": " + c.Revocation.Reason
+				revocation += " " + c.Revocation.Reason
 			}
 		}
-		fmt.Fprintf(table, "%s\t%s\t%.12s\t%s\t%d\n", c.Client, status, c.Serial, c.ExpiresAt.Format(time.DateTime), c.Replaced)
+		fmt.Fprintf(table, "%s\t%s\t%.12s\t%s\t%d\t%s\n", c.Client, status, c.Serial, c.ExpiresAt.Format(time.DateTime), c.Replaced, revocation)
 	}
 	return table.Flush()
 }

@@ -154,10 +154,126 @@ func TestSameCertificateTwiceChangesNothing(t *testing.T) {
 	}
 }
 
+// renew обновляет сертификат parent. key - отпечаток нового ключа.
+func renew(r *Registry, parent, key string, next Certificate, now time.Time) error {
+	_, err := r.Renew(parent, next, Renewal{Key: key, From: "10.0.0.1", Chain: "цепочка " + next.Serial}, now)
+	return err
+}
+
+// --- Кража ключа ---
+
+// Ключ от сертификата a1 есть и у хозяина, и у вора. Кто бы ни обновился первым, второй
+// выдаст кражу.
+func TestSecondRenewalWithOtherKeyIsTheft(t *testing.T) {
+	r := enrolled(t, cert("device-001", "a1", start))
+	if err := renew(r, "a1", "вор", cert("device-001", "b2", start), start); err != nil {
+		t.Fatal(err)
+	}
+	// Неважно, действует ли ещё a1 и сколько прошло времени.
+	for _, wait := range []time.Duration{time.Second, time.Hour, 3 * 24 * time.Hour} {
+		now := start.Add(wait)
+		r.Prune(now)
+		err := renew(r, "a1", "хозяин", cert("device-001", "c3", now), now)
+		var reuse Reuse
+		if !errors.As(err, &reuse) || reuse.First.Key != "вор" || reuse.First.From != "10.0.0.1" || !reuse.First.At.Equal(start) {
+			t.Errorf("через %v: %v", wait, err)
+		}
+		if accepted(r, "device-001", "c3", now) {
+			t.Errorf("через %v второй запрос получил сертификат", wait)
+		}
+	}
+}
+
+// Ответ не дошёл, и устройство повторило запрос с тем же ключом. Это не кража.
+func TestRepeatWithSameKeyReturnsSameCertificate(t *testing.T) {
+	r := enrolled(t, cert("device-001", "a1", start))
+	if err := renew(r, "a1", "ключ", cert("device-001", "b2", start), start); err != nil {
+		t.Fatal(err)
+	}
+	// a1 погас через 10 минут, но получить выданный взамен сертификат ещё можно.
+	for _, wait := range []time.Duration{time.Second, time.Hour, 23 * time.Hour} {
+		now := start.Add(wait)
+		r.Prune(now)
+		if chain, err := r.Renewed("device-001", "a1", "ключ"); chain != "цепочка b2" || err != nil {
+			t.Errorf("через %v: %q, %v", wait, chain, err)
+		}
+		// То же, если повтор дошёл до самой записи: новый сертификат c3 не нужен.
+		chain, err := r.Renew("a1", cert("device-001", "c3", now), Renewal{Key: "ключ", Chain: "цепочка c3"}, now)
+		if chain != "цепочка b2" || err != nil || accepted(r, "device-001", "c3", now) {
+			t.Errorf("через %v: %q, %v", wait, chain, err)
+		}
+	}
+	// Когда истёк и новый сертификат, отдавать его незачем.
+	r.Prune(start.Add(24 * time.Hour))
+	if chain, err := r.Renewed("device-001", "a1", "ключ"); chain != "" || err != nil {
+		t.Errorf("после окончания срока: %q, %v", chain, err)
+	}
+}
+
+func TestNotRenewedYet(t *testing.T) {
+	r := enrolled(t, cert("device-001", "a1", start))
+	for _, client := range []string{"device-001", "device-009"} {
+		if chain, err := r.Renewed(client, "a1", "ключ"); chain != "" || err != nil {
+			t.Errorf("%s: %q, %v", client, chain, err)
+		}
+	}
+	r.Revoke("device-001", "", start)
+	if _, err := r.Renewed("device-001", "a1", "ключ"); !errors.Is(err, ErrRevoked) {
+		t.Errorf("отозванный клиент: %v", err)
+	}
+}
+
+// После кражи клиента вернули с новым сертификатом. Вор со старым ключом не должен суметь
+// отозвать его снова.
+func TestRestoreForgetsHistory(t *testing.T) {
+	r := enrolled(t, cert("device-001", "a1", start))
+	renew(r, "a1", "вор", cert("device-001", "b2", start), start)
+	r.Revoke("device-001", "кража", start)
+	if err := r.Restore(cert("device-001", "c3", start), start); err != nil {
+		t.Fatal(err)
+	}
+	for _, parent := range []string{"a1", "b2"} {
+		if err := renew(r, parent, "ещё один ключ", cert("device-001", "d4", start), start); !errors.Is(err, ErrStale) {
+			t.Errorf("старый сертификат %s: %v", parent, err)
+		}
+	}
+	if !accepted(r, "device-001", "c3", start) {
+		t.Error("возвращённый клиент потерял доступ")
+	}
+}
+
+func TestHistorySurvivesRestartAndIsForgottenLater(t *testing.T) {
+	r := enrolled(t, cert("device-001", "a1", start))
+	renew(r, "a1", "вор", cert("device-001", "b2", start), start)
+	data, _ := json.Marshal(r.Save())
+	var saved Saved
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(saved, overlap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reuse Reuse
+	if _, err := r.Renewed("device-001", "a1", "хозяин"); !errors.As(err, &reuse) {
+		t.Errorf("после перезапуска кража не видна: %v", err)
+	}
+
+	expired := start.Add(24 * time.Hour)
+	r.Prune(expired.Add(History - time.Second))
+	if _, err := r.Renewed("device-001", "a1", "хозяин"); !errors.As(err, &reuse) {
+		t.Errorf("история забыта слишком рано: %v", err)
+	}
+	r.Prune(expired.Add(History))
+	if len(r.Access()) != 0 {
+		t.Error("клиент без сертификатов и истории не забыт")
+	}
+}
+
 func TestRenewReplacesCertificate(t *testing.T) {
 	r := enrolled(t, cert("device-001", "a1", start))
 	later := start.Add(16 * time.Hour)
-	if err := r.Renew("a1", cert("device-001", "b2", later), later); err != nil {
+	if err := renew(r, "a1", "key-b", cert("device-001", "b2", later), later); err != nil {
 		t.Fatal(err)
 	}
 	if !accepted(r, "device-001", "b2", later) || !accepted(r, "device-001", "a1", later) {
@@ -185,7 +301,7 @@ func TestRenewalIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := enrolled(t, cert("device-001", "a1", start))
 			c.prepare(r)
-			if err := r.Renew(c.parent, cert(c.client, "new", later), later); !errors.Is(err, c.want) {
+			if err := renew(r, c.parent, "key", cert(c.client, "new", later), later); !errors.Is(err, c.want) {
 				t.Errorf("получено %v, ожидалось %v", err, c.want)
 			}
 			if accepted(r, c.client, "new", later) {
@@ -200,14 +316,14 @@ func TestRenewalsAreLimited(t *testing.T) {
 	var err error
 	renewed := 0
 	for ; renewed < 20 && err == nil; renewed++ {
-		err = r.Renew(fmt.Sprintf("s%d", renewed), cert("device-001", fmt.Sprintf("s%d", renewed+1), start), start)
+		err = renew(r, fmt.Sprintf("s%d", renewed), "key", cert("device-001", fmt.Sprintf("s%d", renewed+1), start), start)
 	}
 	if !errors.Is(err, ErrTooMany) || renewed != maxAccepted {
 		t.Errorf("после %d обновлений подряд: %v", renewed, err)
 	}
 	// Когда прежние погаснут, обновляться снова можно.
 	later := start.Add(overlap)
-	if err := r.Renew(fmt.Sprintf("s%d", maxAccepted-1), cert("device-001", "x", later), later); err != nil {
+	if err := renew(r, fmt.Sprintf("s%d", maxAccepted-1), "key", cert("device-001", "x", later), later); err != nil {
 		t.Errorf("через %v: %v", overlap, err)
 	}
 }

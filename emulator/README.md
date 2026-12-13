@@ -77,7 +77,7 @@ make command ID=device-001 CMD='{"led": "on"}'
 задаёт сам тест.
 
 Отзыв и реестр сертификатов проверяет [test_revocation.py](test_revocation.py), обновление
-[test_renewal.py](test_renewal.py).
+[test_renewal.py](test_renewal.py), кражу ключа [test_theft.py](test_theft.py).
 
 Оценку поведения проверяет [test_trust.py](test_trust.py): флуд, разведка чужих топиков и один ключ
 у двоих идут через настоящий брокер.

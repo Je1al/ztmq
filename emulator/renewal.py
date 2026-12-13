@@ -2,6 +2,10 @@
 
 Устройство создаёт новый ключ, подписывает им запрос и отправляет его, подтверждая личность
 действующим сертификатом. Новый ключ никуда не передаётся: в запросе только открытая часть.
+
+Каждый сертификат можно обновить один раз. Если ответ не дошёл, запрос повторяют с тем же
+новым ключом и получают тот же сертификат. Запрос с другим ключом сервис считает кражей
+и отзывает устройство. Поэтому ключ сохраняется на диск до отправки запроса.
 """
 
 import http.client
@@ -21,16 +25,26 @@ class RenewalRefused(Exception):
 
 
 def create_request(device_id, key_file):
-    """Создаёт новый ключ P-256 в key_file и возвращает запрос на сертификат (CSR) в PEM."""
-    previous = os.umask(0o077)  # ключ читает только владелец
-    try:
-        return subprocess.run(
-            ["openssl", "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc",
-             "-keyout", str(key_file), "-subj", f"/CN={device_id}", "-addext", f"subjectAltName=DNS:{device_id}"],
-            check=True, capture_output=True,
-        ).stdout
-    finally:
-        os.umask(previous)
+    """Возвращает запрос на сертификат (CSR) в PEM. Ключ P-256 берёт из key_file, а если его
+    там ещё нет, создаёт."""
+    key_file = Path(key_file)
+    if not key_file.exists():
+        # Сначала пишем рядом: оборванная запись не должна оставить половину ключа.
+        draft = key_file.with_suffix(".tmp")
+        previous = os.umask(0o077)  # ключ читает только владелец
+        try:
+            subprocess.run(
+                ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(draft)],
+                check=True, capture_output=True,
+            )
+        finally:
+            os.umask(previous)
+        draft.replace(key_file)
+    return subprocess.run(
+        ["openssl", "req", "-new", "-key", str(key_file), "-subj", f"/CN={device_id}",
+         "-addext", f"subjectAltName=DNS:{device_id}"],
+        check=True, capture_output=True,
+    ).stdout
 
 
 def send_request(request, ca_file, cert_file, key_file, host="identity", port=8444, timeout=15):
@@ -52,7 +66,9 @@ def send_request(request, ca_file, cert_file, key_file, host="identity", port=84
 
 
 def renew(device_id, ca_file, current, target, **options):
-    """Обновляет сертификат из папки current. Новые tls.key и tls.crt кладёт в папку target."""
+    """Обновляет сертификат из папки current. Новые tls.key и tls.crt кладёт в папку target.
+
+    Если прошлая попытка оборвалась, повторный вызов с той же папкой target продолжит её."""
     current, target = Path(current), Path(target)
     request = create_request(device_id, target / "tls.key")
     chain = send_request(request, ca_file, current / "tls.crt", current / "tls.key", **options)

@@ -140,16 +140,43 @@ func (s *Service) checkRenewal(client, parent string) error {
 	return s.registry.CheckRenewal(client, parent, s.now())
 }
 
-// renew заменяет в реестре сертификат parent новым. После возврата без ошибки брокер уже
-// принимает новый.
-func (s *Service) renew(ctx context.Context, parent string, next registry.Certificate) error {
+// renewed возвращает цепочку, которую уже выдали взамен сертификата parent, если ключ тот же.
+// Если ключ другой, это кража: клиента отзывает.
+func (s *Service) renewed(ctx context.Context, client, parent, key, from string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.registry.Renew(parent, next, s.now()); err != nil {
+	chain, err := s.registry.Renewed(client, parent, key)
+	return chain, s.revokeThief(ctx, client, from, err)
+}
+
+// renew заменяет в реестре сертификат parent новым и возвращает цепочку для устройства.
+// После возврата без ошибки брокер уже принимает новый.
+func (s *Service) renew(ctx context.Context, parent string, next registry.Certificate, renewal registry.Renewal) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	chain, err := s.registry.Renew(parent, next, renewal, s.now())
+	if err != nil {
+		return "", s.revokeThief(ctx, next.Client, renewal.From, err)
+	}
+	s.log.Info("сертификат обновлён", "client", next.Client, "old", parent, "new", next.Serial, "from", renewal.From)
+	return chain, s.apply(ctx)
+}
+
+// revokeThief отзывает клиента, если err доказывает кражу ключа. Остальные ошибки возвращает
+// как есть. Вызывать под mu.
+//
+// Отзываем целиком: вором может быть и тот, кто обновился первым, и тот, кто пришёл сейчас.
+func (s *Service) revokeThief(ctx context.Context, client, from string, err error) error {
+	var reuse registry.Reuse
+	if !errors.As(err, &reuse) {
 		return err
 	}
-	s.log.Info("сертификат обновлён", "client", next.Client, "old", parent, "new", next.Serial)
-	return s.apply(ctx)
+	reason := fmt.Sprintf("кража ключа: %s, а теперь с адреса %s", reuse, from)
+	if err := s.registry.Revoke(client, reason, s.now()); err != nil {
+		return err
+	}
+	s.log.Error("КРАЖА КЛЮЧА, клиент отозван", "client", client, "reason", reason)
+	return errors.Join(registry.ErrRevoked, s.apply(ctx))
 }
 
 // Revoke отзывает клиента. После возврата без ошибки отзыв уже действует.
