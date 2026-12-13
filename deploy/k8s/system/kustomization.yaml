@@ -1,0 +1,7 @@
+# Брокер, OPA, trust- и identity-сервисы.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ztmq
+resources:
+  - namespace.yaml
+  - ../defaults

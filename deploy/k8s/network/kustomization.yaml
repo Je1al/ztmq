@@ -1,0 +1,66 @@
+# Сеть кластера: Calico вместо встроенной в k3s. Встроенная выдаёт поду сеть раньше, чем
+# применяет к нему правила, см. решение 064. Файл calico-*.yaml скачивает make k8s-up.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - calico-v3.33.1.yaml
+images: # версия та же, но закреплена по дайджесту: тег могут передвинуть
+  - name: quay.io/calico/calico
+    digest: sha256:fc7c26a079896ada2bea3b0bd7732430e0b095a9af726ed2150fe0894d748d4b
+  - name: quay.io/calico/node
+    digest: sha256:1820b229f4aa6192bd2fc73930fcebd724387e6b8ff944c45061e81529bbd337
+  - name: quay.io/calico/third-party-cni-plugins
+    digest: sha256:3e1f07559df83c36cc3ff6db7d288e8893893ea9517434d5d9cf1e326737b6f3
+patches:
+  - target:
+      kind: DaemonSet
+      name: calico-node
+    patch: |-
+      # Адреса подов, которые ожидает k3s.
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: CALICO_IPV4POOL_CIDR
+          value: 10.42.0.0/16
+  - target:
+      kind: ConfigMap
+      name: calico-config
+    patch: |-
+      # Исходная настройка, в которую добавлен плагин tuning. Очередь датаграмм Unix-сокета
+      # по умолчанию вмещает всего 10 событий для trust-сервиса. Под мог бы попросить больше
+      # и сам, но строгий уровень защиты такие поды запрещает, см. решение 065.
+      - op: replace
+        path: /data/cni_network_config
+        value: |-
+          {
+            "name": "k8s-pod-network",
+            "cniVersion": "1.0.0",
+            "plugins": [
+              {
+                "type": "calico",
+                "log_level": "info",
+                "log_file_path": "/var/log/calico/cni/cni.log",
+                "datastore_type": "kubernetes",
+                "nodename": "__KUBERNETES_NODE_NAME__",
+                "mtu": __CNI_MTU__,
+                "ipam": {
+                    "type": "calico-ipam"
+                },
+                "policy": {
+                    "type": "k8s"
+                },
+                "kubernetes": {
+                    "kubeconfig": "__KUBECONFIG_FILEPATH__"
+                }
+              },
+              {
+                "type": "tuning",
+                "sysctl": {"net.unix.max_dgram_qlen": "1024"}
+              },
+              {
+                "type": "portmap",
+                "snat": true,
+                "capabilities": {"portMappings": true}
+              }
+            ]
+          }

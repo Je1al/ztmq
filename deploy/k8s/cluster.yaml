@@ -1,0 +1,38 @@
+# Кластер для разработки: k3s в одном контейнере Docker. Создаёт make k8s-up.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: ztmq
+servers: 1
+agents: 0
+image: rancher/k3s:v1.35.5-k3s1@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65
+
+# Всё открыто только для этого компьютера. Порты не те, что у Docker Compose, поэтому обе
+# системы могут работать одновременно.
+kubeAPI:
+  hostIP: 127.0.0.1
+  hostPort: "6550"
+ports:
+  - port: 127.0.0.1:18883:8883 # MQTT
+    nodeFilters: ["server:0:direct"]
+  - port: 127.0.0.1:18444:8444 # обновление сертификатов
+    nodeFilters: ["server:0:direct"]
+
+options:
+  k3d:
+    wait: true
+    timeout: 180s
+    disableLoadbalancer: true # узел один, распределять нагрузку не между кем
+  k3s:
+    extraArgs:
+      # HTTP-вход в кластер не нужен: снаружи приходят только MQTT и обновление сертификатов.
+      - arg: --disable=traefik
+        nodeFilters: ["server:*"]
+      # Сеть и сетевые правила ставим отдельно: deploy/k8s/network
+      - arg: --flannel-backend=none
+        nodeFilters: ["server:*"]
+      - arg: --disable-network-policy
+        nodeFilters: ["server:*"]
+      # Секреты в базе кластера хранятся зашифрованными.
+      - arg: --secrets-encryption
+        nodeFilters: ["server:*"]

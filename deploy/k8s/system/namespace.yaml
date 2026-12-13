@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ztmq
+  labels:
+    # Самый строгий уровень: без root, без лишних прав, без доступа к узлу. Под, который этого
+    # не соблюдает, кластер не создаст.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: v1.35

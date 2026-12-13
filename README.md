@@ -46,7 +46,7 @@ flowchart LR
 | [identity-service/](identity-service/) | Реестр, отзыв и обновление сертификатов, Go |
 | [emulator/](emulator/) | Эмулятор устройств: нагрузка и атаки, Python |
 | [firmware/](firmware/) | Прошивка ESP32, PlatformIO |
-| [deploy/](deploy/) | Docker Compose, PKI, позже Kubernetes |
+| [deploy/](deploy/) | Docker Compose, PKI, Kubernetes |
 | [docs/](docs/) | Документация и журнал решений |
 
 ## Статус
@@ -71,6 +71,9 @@ flowchart LR
 - [x] Обнаружение кражи ключа при обновлении
 - [x] Автоматическая ротация без участия человека
 - [x] Ротация выдерживает сбои, а тихая кража ключа обнаруживается
+- [x] Кластер Kubernetes, где всё лишнее запрещено
+- [ ] Система в Kubernetes
+- [ ] Подписанные образы и GitOps
 
 ## Быстрый старт
 

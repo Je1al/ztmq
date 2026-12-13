@@ -1,8 +1,7 @@
 # Развёртывание
 
 Docker Compose для разработки. В нём PKI на step-ca, брокер Mosquitto с плагином авторизации,
-OPA, trust-сервис и identity-сервис.
-Kubernetes и GitOps запланированы позже.
+OPA, trust-сервис и identity-сервис. Кластер Kubernetes описан отдельно: [k8s/](k8s/README.md).
 
 ## Команды
 

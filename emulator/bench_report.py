@@ -4,7 +4,7 @@ import json
 import statistics
 import sys
 
-NAMES = {"mtls": "Только mTLS", "acl": "mTLS + статические ACL", "ztmq": "ZTMQ: плагин, OPA, доверие"}
+NAMES = {"mtls": "Только mTLS", "acl": "mTLS + статические ACL", "ztmq": "ZTMQ: плагин, OPA, доверие, реестр"}
 
 
 def number(value, digits):

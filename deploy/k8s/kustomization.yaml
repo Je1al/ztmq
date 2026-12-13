@@ -1,0 +1,7 @@
+# Всё, что работает в кластере: kubectl apply -k deploy/k8s
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - pki
+  - system
+  - devices

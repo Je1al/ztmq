@@ -1,0 +1,9 @@
+# Никто не может подключиться к подам и сами поды не могут подключиться никуда, даже к DNS.
+# Каждое нужное соединение разрешает отдельное правило рядом с тем сервисом, которому оно нужно.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
