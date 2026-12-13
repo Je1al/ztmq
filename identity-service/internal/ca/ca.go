@@ -31,21 +31,23 @@ const tokenLifetime = time.Minute
 
 // Client обращается к step-ca.
 type Client struct {
-	url  string
-	key  *ecdsa.PrivateKey
-	kid  string
-	http *http.Client
-	now  func() time.Time
+	url      string
+	key      *ecdsa.PrivateKey
+	kid      string
+	lifetime time.Duration
+	http     *http.Client
+	now      func() time.Time
 }
 
-// New готовит клиента. key - закрытый ключ провижинера в формате JWK, roots - наш корневой CA.
-func New(url string, key []byte, roots *x509.CertPool) (*Client, error) {
+// New готовит клиента. key - закрытый ключ провижинера в формате JWK, roots - наш корневой CA,
+// lifetime - срок новых сертификатов.
+func New(url string, key []byte, roots *x509.CertPool, lifetime time.Duration) (*Client, error) {
 	private, kid, err := parseKey(key)
 	if err != nil {
 		return nil, fmt.Errorf("ключ провижинера: %w", err)
 	}
 	return &Client{
-		url: strings.TrimSuffix(url, "/"), key: private, kid: kid, now: time.Now,
+		url: strings.TrimSuffix(url, "/"), key: private, kid: kid, lifetime: lifetime, now: time.Now,
 		http: &http.Client{
 			Timeout:   5 * time.Second,
 			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}},
@@ -113,7 +115,7 @@ func (c *Client) Sign(ctx context.Context, name string, csr []byte) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	body, err := json.Marshal(map[string]string{"csr": string(csr), "ott": token})
+	body, err := json.Marshal(map[string]string{"csr": string(csr), "ott": token, "notAfter": c.lifetime.String()})
 	if err != nil {
 		return nil, err
 	}

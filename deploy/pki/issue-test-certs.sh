@@ -39,7 +39,7 @@ later=$(( $(date +%s) + 3600 ))
 for id in device-calm device-flood device-new device-scan device-shared device-steady \
     device-revoked device-replaced device-returned \
     device-renewing device-renew-bad device-renew-revoked \
-    device-stolen device-stolen-late device-repeat; do
+    device-stolen device-stolen-late device-repeat device-rotating device-unplugged; do
   short_lived "$id" "$id" "$later"
 done
 short_lived operator-revoked operator-revoked "$later" operators
@@ -60,7 +60,7 @@ short_lived expiring device-expiring "$expires_at"
 echo "$expires_at" > "$tmp/expiring/expires_at"
 
 cat "$tmp"/device-{calm,flood,new,scan,shared,steady,revoked,replaced,returned}/tls.crt \
-  "$tmp"/device-{renewing,renew-bad,renew-revoked,stolen,stolen-late,repeat}/tls.crt \
+  "$tmp"/device-{renewing,renew-bad,renew-revoked,stolen,stolen-late,repeat,rotating,unplugged}/tls.crt \
   "$tmp"/{operator-revoked,expiring}/tls.crt > "$tmp/enroll.pem"
 
 mkdir -p /certs/test

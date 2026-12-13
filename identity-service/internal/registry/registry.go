@@ -26,11 +26,12 @@ const History = 7 * 24 * time.Hour
 
 // Ошибки, которые различает вызывающий.
 var (
-	ErrUnknown = errors.New("такого клиента нет в реестре")
-	ErrRevoked = errors.New("клиент отозван")
-	ErrExpired = errors.New("срок сертификата уже истёк")
-	ErrStale   = errors.New("сертификат, который обновляют, больше не действует")
-	ErrTooMany = errors.New("слишком частые обновления")
+	ErrUnknown  = errors.New("такого клиента нет в реестре")
+	ErrRevoked  = errors.New("клиент отозван")
+	ErrExpired  = errors.New("срок сертификата уже истёк")
+	ErrStale    = errors.New("сертификат, который обновляют, больше не действует")
+	ErrTooMany  = errors.New("слишком частые обновления")
+	ErrReplaced = errors.New("этот сертификат уже заменён новым")
 )
 
 // Registry - реестр. Одновременно им может пользоваться только одна горутина.
@@ -63,6 +64,7 @@ func New(overlap time.Duration) *Registry {
 }
 
 // Enroll добавляет новый сертификат. Прежние сертификаты клиента действуют ещё overlap.
+// Известный сертификат ничего не меняет: команды выпуска регистрируют всё, что лежит на диске.
 // Отозванного клиента не возвращает: для этого нужен Restore.
 func (r *Registry) Enroll(certificate Certificate, now time.Time) error {
 	if !now.Before(certificate.NotAfter) {
@@ -76,8 +78,11 @@ func (r *Registry) Enroll(certificate Certificate, now time.Time) error {
 	if c.Revocation != nil {
 		return ErrRevoked
 	}
-	if c.Current == certificate.Serial { // тот же сертификат регистрируют повторно
+	if _, known := c.Certificates[certificate.Serial]; known {
 		return nil
+	}
+	if _, replaced := c.Renewals[certificate.Serial]; replaced {
+		return ErrReplaced // старая копия не должна вытеснить то, на что её заменили
 	}
 	deadline := now.Add(r.overlap).Unix()
 	for serial, until := range c.Certificates {

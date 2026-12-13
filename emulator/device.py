@@ -1,9 +1,11 @@
-"""Эмулятор одного IoT-устройства: подключается по mTLS и шлёт телеметрию.
+"""Эмулятор одного IoT-устройства: подключается по mTLS, шлёт телеметрию и сам обновляет
+свой сертификат.
 
 Запуск: make emulator ID=device-001
 """
 
 import argparse
+import collections
 import logging
 import random
 import signal
@@ -13,6 +15,7 @@ import time
 from pathlib import Path
 
 from client import Client, ConnectionFailed, Refused
+from rotation import Credentials, Rotation
 
 log = logging.getLogger("device")
 
@@ -42,6 +45,73 @@ def telemetry():
     }
 
 
+class Sensor:
+    """Датчик, который работает без присмотра: отправляет показания, сам обновляет сертификат
+    и ничего не теряет, пока нет связи."""
+
+    MEMORY = 1000  # столько неотправленных показаний помним
+    CATCH_UP = 3  # больше накопленных за раз не отправляем, чтобы это не было похоже на флуд
+
+    def __init__(self, credentials, host, port=8883, source=telemetry):
+        self.credentials = credentials
+        self.rotation = Rotation(credentials)
+        self.source = source
+        self.waiting = collections.deque(maxlen=self.MEMORY)
+        self.sent = 0
+        self._address = (host, port)
+        self._device = None
+
+    def start(self):
+        """Подключается. Бросает ConnectionFailed, если это не удалось."""
+        self._connect()
+        self.rotation.start()
+
+    def stop(self):
+        self.rotation.stop()
+        if self._device:
+            self._device.close()
+
+    def step(self):
+        """Снимает показание и отправляет всё, что накопилось."""
+        self.waiting.append(self.source())
+        if self.rotation.renewed.is_set():
+            self.rotation.renewed.clear()
+            self._disconnect()
+        if self._device is None:
+            try:
+                self._connect()
+            except ConnectionFailed as error:
+                log.warning("нет связи: %s", error)
+                return
+        for _ in range(min(len(self.waiting), 1 + self.CATCH_UP)):
+            try:
+                self._device.send_telemetry(self.waiting[0])
+            except Refused as error:
+                log.warning("%s", error)
+                return
+            except (TimeoutError, RuntimeError, ValueError) as error:
+                # Подтверждения нет. Сообщение могло и дойти, тогда оно придёт дважды:
+                # это лучше, чем потерять показание.
+                log.warning("не подтверждено: %s", error)
+                self._disconnect()
+                return
+            log.info("отправлено: %s", self.waiting.popleft())
+            self.sent += 1
+
+    def _connect(self):
+        own = self.credentials
+        device = Device(own.device_id, own.ca_file, own.cert, own.key, *self._address)
+        device.connect()
+        self._device = device
+
+    def _disconnect(self):
+        # Сначала закрываем прежнее подключение: два одновременных с одним именем брокер
+        # не допускает, а trust-сервис принял бы их за украденный ключ.
+        if self._device:
+            self._device.close()
+            self._device = None
+
+
 def main():
     parser = argparse.ArgumentParser(description="Эмулятор IoT-устройства с mTLS")
     parser.add_argument("--id", default="device-001", help="имя устройства, как в сертификате")
@@ -53,40 +123,29 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
 
-    own = args.certs / "devices" / args.id
     stop = threading.Event()
     for name in (signal.SIGINT, signal.SIGTERM):
         signal.signal(name, lambda *_: stop.set())
 
-    try:
-        device = Device(args.id, args.certs / "ca/root_ca.crt", own / "tls.crt", own / "tls.key", args.host, args.port)
-        device.connect()
-    except FileNotFoundError:
+    own = args.certs / "devices" / args.id
+    if not (own / "tls.crt").exists():
         log.error("нет сертификата для %s, выпустите: make certs DEVICES=%s", args.id, args.id)
         return 1
+    sensor = Sensor(Credentials(args.id, args.certs / "ca/root_ca.crt", own), args.host, args.port)
+    try:
+        sensor.start()
     except ConnectionFailed as error:
         log.error("не подключились: %s", error)
         return 1
-
-    sent = 0
     try:
         while not stop.is_set():
-            data = telemetry()
-            try:
-                device.send_telemetry(data)
-                sent += 1
-                log.info("отправлено: %s", data)
-            except Refused as error:
-                log.warning("%s", error)
-            except (TimeoutError, RuntimeError, ValueError) as error:
-                # paho держит такое сообщение в очереди и может дослать после переподключения.
-                log.warning("не подтверждено: %s", error)
-            if args.count and sent >= args.count:
+            sensor.step()
+            if args.count and sensor.sent >= args.count:
                 break
             stop.wait(args.interval)
     finally:
-        device.close()
-    log.info("остановлен, подтверждено сообщений: %d", sent)
+        sensor.stop()
+    log.info("остановлен, подтверждено сообщений: %d", sensor.sent)
     return 0
 
 

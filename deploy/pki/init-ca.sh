@@ -47,6 +47,8 @@ create_ca() {
 # и вор продлевал бы украденный сертификат бесконечно. Устройства обновляются через
 # identity-сервис.
 #
+# Самый короткий срок уменьшен с пяти минут: на нём проверяется ротация в тестах.
+#
 # sync_provisioner <имя> <шаблон>
 sync_provisioner() {
   local name=$1 template=/pki/templates/$2
@@ -57,7 +59,7 @@ sync_provisioner() {
   fi
   step ca provisioner update "$name" \
     --x509-template "$template" \
-    --x509-default-dur 24h --x509-max-dur 24h \
+    --x509-default-dur 24h --x509-max-dur 24h --x509-min-dur 10s \
     --disable-renewal \
     --ca-config "$CA_CONFIG"
 }
@@ -93,6 +95,9 @@ sync_provisioner devices device.tpl
 sync_provisioner operators operator.tpl
 create_renewal_provisioner
 sync_provisioner renewals device.tpl
+
+# Сервису rotator нужен только этот пароль, остальных он видеть не должен.
+cp /issuer/services-password /issuer/root_ca.crt /server-issuer/
 
 chown -R step:step "$STEPPATH"
 echo "CA готов"

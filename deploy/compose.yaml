@@ -21,6 +21,7 @@ services:
       - ca-root-offline:/offline
       - pki-issuer:/issuer
       - renewal-key:/renewal
+      - server-issuer:/server-issuer
 
   # Удостоверяющий центр. Порт на хост не публикуем: он нужен только внутри сети.
   step-ca:
@@ -60,6 +61,43 @@ services:
       - ./pki:/pki:ro
       - pki-issuer:/issuer:ro
       - ./certs:/certs
+    networks: [pki]
+
+  # Обновляет сертификаты брокера и identity-сервиса, когда прошло две трети срока. Видит
+  # только их папки и только пароль провижинера services.
+  rotator:
+    image: *step-image
+    user: "0:0" # root нужен, чтобы отдать файлы пользователю хоста (HOST_UID)
+    depends_on:
+      step-ca:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/pki/rotate-servers.sh"]
+    command: []
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp, /home/step]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # Здоров, пока ни один сертификат не прожил 95% срока.
+      test:
+        - CMD-SHELL
+        - for s in broker identity; do step certificate needs-renewal /certs/$$s/tls.crt --expires-in 95%; [ $$? -eq 1 ] || exit 1; done
+      interval: 5s
+      timeout: 5s
+      retries: 6
+    environment:
+      HOST_UID: ${HOST_UID:-1000}
+      HOST_GID: ${HOST_GID:-1000}
+      CERT_LIFETIME: ${SERVER_CERT_LIFETIME:-24h}
+      CHECK_INTERVAL: ${SERVER_CERT_CHECK:-60}
+    volumes:
+      - ./pki:/pki:ro
+      - server-issuer:/issuer:ro
+      - ./certs/broker:/certs/broker
+      - ./certs/identity:/certs/identity
+      - ./certs/ca:/certs/ca
     networks: [pki]
 
   # Точка принятия решений. Сети у неё нет вообще: запросы приходят только от брокера
@@ -144,6 +182,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 6
+    environment:
+      IDENTITY_LIFETIME: ${IDENTITY_LIFETIME:-24h} # срок сертификатов при обновлении
+      IDENTITY_OVERLAP: ${IDENTITY_OVERLAP:-10m} # сколько ещё принимается прежний
     volumes:
       - identity-socket:/run/identity
       - opa-socket:/run/opa
@@ -163,7 +204,7 @@ services:
       opa:
         condition: service_healthy
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}" # владелец ключа брокера, иначе его не прочитать
-    entrypoint: ["/usr/sbin/mosquitto", "-c", "/etc/ztmq/mosquitto.conf"]
+    entrypoint: ["/bin/sh", "/etc/ztmq/run.sh"]
     command: []
     restart: unless-stopped
     read_only: true
@@ -180,6 +221,7 @@ services:
       retries: 6
     volumes:
       - ./broker/mosquitto.conf:/etc/ztmq/mosquitto.conf:ro
+      - ./broker/run.sh:/etc/ztmq/run.sh:ro
       - ./certs/ca:/certs/ca:ro
       - ./certs/broker:/certs/broker:ro # ключи устройств брокеру не видны
       - opa-socket:/run/opa
@@ -213,6 +255,12 @@ services:
     volumes:
       - identity-socket:/run/identity
       - trust-socket:/run/trust
+
+  # Ротация на сжатых сутках. Сертификаты живут секунды, см. make test-rotation
+  rotation-check:
+    extends: identity-check
+    profiles: [tools]
+    command: ["-m", "unittest", "-v", "test_rotation"]
 
   # Проверки trust-сервиса: make test-trust. Зависимостей нет, поэтому сеть не нужна.
   trust-test:
@@ -282,6 +330,7 @@ services:
     command: ["device.py", "--host", "mosquitto", "--certs", "/certs"]
     volumes:
       - ./certs:/certs:ro
+      - ./certs/devices:/certs/devices # «память» устройств: новые ключи они сохраняют сами
     networks: [mqtt]
 
   # Проверки политики: make test-policy. Сеть не нужна.
@@ -302,6 +351,7 @@ volumes:
   ca-data: # промежуточный ключ CA, его пароль и база выпущенных сертификатов
   ca-root-offline: # ключ корневого CA; работающему step-ca недоступен
   pki-issuer: # корневой сертификат и пароли провижинеров, но не ключи CA
+  server-issuer: # пароль только для сертификатов брокера и identity-сервиса
   renewal-key: # ключ, которым identity-сервис просит CA обновить сертификат устройства
   trust-state: # доверие и нормы устройств, переживает перезапуски
   identity-state: # реестр сертификатов и отзывы, переживает перезапуски

@@ -15,6 +15,9 @@ make emulator
 make emulator ID=device-002
 ```
 
+Сертификат эмулятор обновляет сам, когда прошло две трети срока, и сохраняет его
+в `deploy/certs/devices/<id>/`. Пока нет связи, показания накапливаются и уходят позже.
+
 Остановка: Ctrl+C. Для нового имени сначала нужен сертификат:
 `make certs DEVICES=sensor-7`.
 
@@ -41,7 +44,8 @@ make command ID=device-001 CMD='{"led": "on"}'
 | [client.py](client.py) | Общее подключение по mTLS |
 | [device.py](device.py) | Устройство |
 | [console.py](console.py) | Оператор |
-| [renewal.py](renewal.py) | Обновление сертификата |
+| [renewal.py](renewal.py) | Запрос нового сертификата |
+| [rotation.py](rotation.py) | Автоматическое обновление, устойчивое к отключению питания |
 
 ## Топики
 
@@ -77,7 +81,8 @@ make command ID=device-001 CMD='{"led": "on"}'
 задаёт сам тест.
 
 Отзыв и реестр сертификатов проверяет [test_revocation.py](test_revocation.py), обновление
-[test_renewal.py](test_renewal.py), кражу ключа [test_theft.py](test_theft.py).
+[test_renewal.py](test_renewal.py), кражу ключа [test_theft.py](test_theft.py),
+автоматическую ротацию [test_rotation.py](test_rotation.py).
 
 Оценку поведения проверяет [test_trust.py](test_trust.py): флуд, разведка чужих топиков и один ключ
 у двоих идут через настоящий брокер.

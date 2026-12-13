@@ -51,9 +51,9 @@ func marshal(t *testing.T, value any) []byte {
 func fakeCA(t *testing.T, public *ecdsa.PublicKey, status int, answer string) (*httptest.Server, *map[string]any) {
 	claims := map[string]any{}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct{ CSR, OTT string }
+		var request struct{ CSR, OTT, NotAfter string }
 		body, _ := io.ReadAll(r.Body)
-		if err := json.Unmarshal(body, &request); err != nil || r.URL.Path != "/1.0/sign" || request.CSR != "запрос" {
+		if err := json.Unmarshal(body, &request); err != nil || r.URL.Path != "/1.0/sign" || request.CSR != "запрос" || request.NotAfter != "24h0m0s" {
 			t.Errorf("неожиданный запрос %s %s", r.URL.Path, body)
 		}
 		parts := strings.Split(request.OTT, ".")
@@ -85,7 +85,7 @@ func newClient(t *testing.T, server *httptest.Server, key []byte) *Client {
 	t.Helper()
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
-	client, err := New(server.URL+"/", key, roots)
+	client, err := New(server.URL+"/", key, roots, 24*time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestSignErrors(t *testing.T) {
 func TestUnknownCAIsRejected(t *testing.T) {
 	key, data := jwk(t)
 	server, _ := fakeCA(t, &key.PublicKey, http.StatusCreated, "")
-	client, err := New(server.URL, marshal(t, data), x509.NewCertPool())
+	client, err := New(server.URL, marshal(t, data), x509.NewCertPool(), time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,21 +166,21 @@ func TestBadKeys(t *testing.T) {
 		_, data := jwk(t)
 		secret := data["d"]
 		spoil(data)
-		_, err := New("https://ca", marshal(t, data), nil)
+		_, err := New("https://ca", marshal(t, data), nil, time.Hour)
 		if err == nil {
 			t.Errorf("%s: ключ принят", name)
 		} else if strings.Contains(err.Error(), secret) {
 			t.Errorf("%s: в ошибке виден закрытый ключ", name)
 		}
 	}
-	if _, err := New("https://ca", []byte("junk"), nil); err == nil {
+	if _, err := New("https://ca", []byte("junk"), nil, time.Hour); err == nil {
 		t.Error("мусор вместо ключа принят")
 	}
 }
 
 func TestTokenUsesClock(t *testing.T) {
 	_, data := jwk(t)
-	client, err := New("https://ca", marshal(t, data), nil)
+	client, err := New("https://ca", marshal(t, data), nil, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

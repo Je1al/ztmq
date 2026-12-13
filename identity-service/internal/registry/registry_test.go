@@ -328,6 +328,28 @@ func TestRenewalsAreLimited(t *testing.T) {
 	}
 }
 
+// На диске осталась старая копия сертификата. Повторная регистрация не должна вытеснить тот,
+// на который устройство уже перешло.
+func TestOldCopyDoesNotReplaceRenewed(t *testing.T) {
+	r := enrolled(t, cert("device-001", "a1", start))
+	if err := renew(r, "a1", "ключ", cert("device-001", "b2", start), start); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Enroll(cert("device-001", "a1", start), start); err != nil {
+		t.Errorf("пока старый ещё принимается: %v", err)
+	}
+	later := start.Add(time.Hour)
+	if err := renew(r, "b2", "ключ 2", cert("device-001", "c3", later), later); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Enroll(cert("device-001", "a1", start), later); !errors.Is(err, ErrReplaced) {
+		t.Errorf("когда старый погас: %v", err)
+	}
+	if !accepted(r, "device-001", "c3", later.Add(20*time.Hour)) || accepted(r, "device-001", "a1", later) {
+		t.Error("старая копия изменила реестр")
+	}
+}
+
 func TestExpiredCertificateIsNotEnrolled(t *testing.T) {
 	r := New(overlap)
 	old := cert("device-001", "a1", start.Add(-25*time.Hour))

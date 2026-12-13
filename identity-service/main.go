@@ -7,8 +7,8 @@
 //	identity-service enroll [--restore]   зарегистрировать сертификаты из стандартного ввода (PEM)
 //	identity-service revoke ID [причина]  отозвать клиента вместе со всеми сертификатами
 //
-// Переменная IDENTITY_OVERLAP задаёт, сколько после замены ещё принимается прежний
-// сертификат (по умолчанию 10m).
+// Переменная IDENTITY_LIFETIME задаёт срок новых сертификатов (по умолчанию 24h), а
+// IDENTITY_OVERLAP - сколько после замены ещё принимается прежний (по умолчанию 10m).
 package main
 
 import (
@@ -46,8 +46,8 @@ const (
 	keyFile        = "/certs/identity/tls.key"
 	renewalKeyFile = "/run/renewal/key.json"
 
-	defaultOverlap = 10 * time.Minute
-	maxOverlap     = 24 * time.Hour
+	defaultLifetime = 24 * time.Hour
+	defaultOverlap  = 10 * time.Minute
 )
 
 func main() {
@@ -81,12 +81,13 @@ func serve() error {
 	defer stop()
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
-	overlap := defaultOverlap
-	if value := os.Getenv("IDENTITY_OVERLAP"); value != "" {
-		var err error
-		if overlap, err = time.ParseDuration(value); err != nil || overlap < 0 || overlap > maxOverlap {
-			return fmt.Errorf("IDENTITY_OVERLAP: нужна длительность до 24h, например 10m, а не %q", value)
-		}
+	lifetime, err := duration("IDENTITY_LIFETIME", defaultLifetime, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	overlap, err := duration("IDENTITY_OVERLAP", defaultOverlap, 0)
+	if err != nil {
+		return err
 	}
 
 	store := service.Store{Path: registryFile}
@@ -99,7 +100,7 @@ func serve() error {
 		return fmt.Errorf("реестр нельзя сохранить: %w", err)
 	}
 
-	renewals, err := newSigner()
+	renewals, err := newSigner(lifetime)
 	if err != nil {
 		return err
 	}
@@ -122,7 +123,7 @@ func serve() error {
 
 	opa := service.NewOPA(opaSocket)
 	s := service.New(r, store, opa, log)
-	log.Info("identity-сервис запущен", "clients", len(r.Access()), "overlap", overlap, "renewals", renewalAddress)
+	log.Info("identity-сервис запущен", "clients", len(r.Access()), "lifetime", lifetime, "overlap", overlap)
 
 	// Если остановилась одна часть, останавливаем и остальные: половина сервиса хуже, чем ничего.
 	parts := []func() error{
@@ -144,13 +145,26 @@ func serve() error {
 	return result
 }
 
+// duration читает длительность из переменной окружения: не меньше lowest и не больше суток.
+func duration(name string, usual, lowest time.Duration) (time.Duration, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return usual, nil
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed < lowest || parsed > 24*time.Hour {
+		return 0, fmt.Errorf("%s: нужна длительность от %v до 24h, например 10m, а не %q", name, lowest, value)
+	}
+	return parsed, nil
+}
+
 // signer - всё, что нужно для выпуска сертификатов.
 type signer struct {
 	ca    *ca.Client
 	roots *x509.CertPool
 }
 
-func newSigner() (signer, error) {
+func newSigner(lifetime time.Duration) (signer, error) {
 	root, err := os.ReadFile(rootFile)
 	if err != nil {
 		return signer{}, err
@@ -163,7 +177,7 @@ func newSigner() (signer, error) {
 	if err != nil {
 		return signer{}, err
 	}
-	client, err := ca.New(caURL, key, roots)
+	client, err := ca.New(caURL, key, roots, lifetime)
 	return signer{ca: client, roots: roots}, err
 }
 

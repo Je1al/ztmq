@@ -13,6 +13,8 @@ ID ?= device-001
 CMD ?= {"led": "on"}
 # Почему отзываем: make revoke ID=device-001 REASON="ключ украден"
 export REASON ?=
+# Сколько секунд длится make test-rotation
+DURATION ?= 60
 KIND = $(if $(filter operator-%,$(ID)),operator,device)
 # Отзыв и возвращение слишком важны, чтобы срабатывать на имени по умолчанию.
 NEED_ID = @[ "$(origin ID)" != file ] || { echo "Укажи клиента: make $@ ID=device-001" >&2; exit 2; }
@@ -23,18 +25,18 @@ export HOST_GID := $(shell id -g)
 # CA, OPA и брокер читают правила и настройки только при запуске. По этим меткам make up замечает,
 # что файлы изменились, и пересоздаёт контейнеры. Иначе они молча работали бы по старым правилам.
 export PKI_HASH := $(shell cat deploy/pki/init-ca.sh deploy/pki/templates/* | cksum | cut -d' ' -f1)
-export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf | cksum | cut -d' ' -f1)
+export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf deploy/broker/run.sh | cksum | cut -d' ' -f1)
 # Окно наблюдения trust-сервиса. Для показа удобно короткое: make up TRUST_WINDOW=1s
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts trust-false-positives bench experiment ca emulator watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation trust-false-positives bench experiment ca emulator watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-up: certs ## Выпустить свежие сертификаты, запустить всю систему
-	$(COMPOSE) up -d --wait --build mosquitto trust identity
+up: certs ## Выпустить недостающие сертификаты и запустить всю систему
+	$(COMPOSE) up -d --wait --build mosquitto trust identity rotator
 
 down: ## Остановить всё, CA и сертификаты сохраняются
 	$(COMPOSE) --profile tools --profile faults down --remove-orphans
@@ -42,15 +44,15 @@ down: ## Остановить всё, CA и сертификаты сохран�
 ca: # Только CA, при первом запуске он создаётся
 	$(COMPOSE) up -d --wait step-ca
 
-# Работающий брокер перечитывает свой сертификат по сигналу HUP, без перезапуска.
-certs: ca ## Выпустить сертификаты брокера, устройств и оператора на 24 часа
+# Выпускает только то, чего нет или что прожило две трети срока. Устройства, брокер и сервисы
+# потом обновляются сами, операторам новый сертификат выдаёт эта команда.
+certs: ca ## Выпустить недостающие сертификаты на 24 часа
 	@mkdir -p deploy/certs
 	$(COMPOSE) run --rm issuer broker
 	$(COMPOSE) run --rm issuer identity
 	@set -e; for id in $(DEVICES); do $(COMPOSE) run --rm issuer device "$$id"; done
 	@set -e; for name in $(OPERATORS); do $(COMPOSE) run --rm issuer operator "$$name"; done
-	@if [ -n "$$($(COMPOSE) ps -q --status running mosquitto)" ]; then $(COMPOSE) kill -s HUP mosquitto; fi
-	@# Прежние сертификаты принимаются ещё 10 минут. Отозванные клиенты остаются отозванными.
+	@# Отозванные клиенты остаются отозванными.
 	$(COMPOSE) up -d --wait --build identity
 	@cat $(DEVICES:%=deploy/certs/devices/%/tls.crt) $(OPERATORS:%=deploy/certs/operators/%/tls.crt) | $(ENROLL)
 
@@ -78,7 +80,7 @@ revoke: ## Отозвать клиента немедленно: make revoke ID=
 
 reissue: ca ## Вернуть отозванного клиента с новым ключом: make reissue ID=device-001
 	$(NEED_ID)
-	$(COMPOSE) run --rm issuer $(KIND) "$(ID)"
+	$(COMPOSE) run --rm issuer --force $(KIND) "$(ID)"
 	@$(ENROLL) --restore < "deploy/certs/$(KIND)s/$(ID)/tls.crt"
 	@# Доверие считалось по поведению вора тоже, поэтому начинаем заново.
 	@if [ $(KIND) = device ]; then $(COMPOSE) exec -T trust /trust-service reset "$(ID)"; fi
@@ -114,6 +116,19 @@ test-faults: certs ## Проверить сбои OPA и trust-сервиса
 	$(COMPOSE) run --rm --build fault-test
 	$(COMPOSE) rm -sf mosquitto-faults
 
+# Сертификаты устройств живут 15 секунд, серверов около 40. Обычные сроки возвращаем в любом
+# случае, даже если тест не прошёл.
+test-rotation: ## Проверить ротацию на сжатых сутках: make test-rotation DURATION=300
+	$(COMPOSE) build emulator
+	@$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-test-certs.sh $(firstword $(DEVICES))
+	@$(ENROLL) --restore < deploy/certs/test/enroll.pem
+	@for server in broker identity; do $(COMPOSE) run --rm -e CERT_LIFETIME=40s issuer --force $$server || exit 1; done
+	IDENTITY_LIFETIME=15s IDENTITY_OVERLAP=3s SERVER_CERT_LIFETIME=40s SERVER_CERT_CHECK=2 \
+	  $(COMPOSE) up -d --wait identity rotator
+	$(COMPOSE) run --rm -e ROTATION_SECONDS=$(DURATION) rotation-check; code=$$?; \
+	  for server in broker identity; do $(COMPOSE) run --rm issuer --force $$server; done; \
+	  $(COMPOSE) up -d --wait identity rotator; exit $$code
+
 # Нужны сертификаты из make test: сначала хотя бы раз запусти его.
 test-restarts: ## Проверить перезапуски и аварии всех частей
 	@bash deploy/test-restarts.sh
@@ -136,6 +151,7 @@ test: test-policy test-trust test-identity up test-faults ## Запустить 
 	$(COMPOSE) run --rm trust-check
 	$(COMPOSE) run --rm identity-check
 	@bash deploy/test-restarts.sh
+	@$(MAKE) --no-print-directory test-rotation
 
 # Занимает около 12 минут. Закрой тяжёлые программы и подключи зарядку.
 bench: up ## Измерить цену проверки доступа, результат в docs/measurements/
