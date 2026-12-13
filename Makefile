@@ -13,8 +13,9 @@ ID ?= device-001
 CMD ?= {"led": "on"}
 # Почему отзываем: make revoke ID=device-001 REASON="ключ украден"
 export REASON ?=
-# Сколько секунд длится make test-rotation
+# Сколько секунд длятся make test-rotation и make test-outages
 DURATION ?= 60
+OUTAGES ?= 90
 KIND = $(if $(filter operator-%,$(ID)),operator,device)
 # Отзыв и возвращение слишком важны, чтобы срабатывать на имени по умолчанию.
 NEED_ID = @[ "$(origin ID)" != file ] || { echo "Укажи клиента: make $@ ID=device-001" >&2; exit 2; }
@@ -30,7 +31,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation trust-false-positives bench experiment ca emulator watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation ca emulator watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -129,6 +130,12 @@ test-rotation: ## Проверить ротацию на сжатых сутка
 	  for server in broker identity; do $(COMPOSE) run --rm issuer --force $$server; done; \
 	  $(COMPOSE) up -d --wait identity rotator; exit $$code
 
+# По два устройства на каждый вид сбоя. Пока они обновляют сертификаты, сервисы по очереди убивают.
+test-outages: ## Проверить ротацию при авариях сервисов и отключениях питания
+	$(COMPOSE) build emulator
+	@echo "Сбои во время обновления сертификатов"
+	@bash deploy/rotation-experiment.sh failures $(OUTAGES) 2 > /dev/null
+
 # Нужны сертификаты из make test: сначала хотя бы раз запусти его.
 test-restarts: ## Проверить перезапуски и аварии всех частей
 	@bash deploy/test-restarts.sh
@@ -152,6 +159,12 @@ test: test-policy test-trust test-identity up test-faults ## Запустить 
 	$(COMPOSE) run --rm identity-check
 	@bash deploy/test-restarts.sh
 	@$(MAKE) --no-print-directory test-rotation
+	@$(MAKE) --no-print-directory test-outages
+	@# Проверки ротации подменяют серверам сертификаты на короткие. Обычные должны вернуться.
+	@for server in broker identity; do \
+	  $(COMPOSE) exec -T rotator step certificate needs-renewal /certs/$$server/tls.crt --expires-in 12h > /dev/null 2>&1; \
+	  [ $$? -eq 1 ] || { echo "  FAIL  у $$server остался короткий сертификат"; exit 1; }; done
+	@echo "  ok    после проверок серверам вернулись обычные сертификаты"
 
 # Занимает около 12 минут. Закрой тяжёлые программы и подключи зарядку.
 bench: up ## Измерить цену проверки доступа, результат в docs/measurements/
@@ -182,3 +195,11 @@ experiment: up ## Провести эксперимент с атаками, р�
 	$(COMPOSE_BENCH) run --rm -T emulator experiment.py run --broker acl --warmup 5 > $(EXPERIMENT)/acl.json
 	$(COMPOSE_BENCH) rm -sf bench-mtls bench-acl
 	docker run --rm -v "$(CURDIR)/$(EXPERIMENT):/data:ro" ztmq-emulator experiment_report.py /data/mtls.json /data/acl.json /data/ztmq.json > $(EXPERIMENT)/tables.md
+
+# Около 15 минут: 5 на сбои и 5 на кражу ключа, остальное подготовка.
+experiment-rotation: up ## Провести эксперимент со сбоями и кражей ключа, результат в docs/experiments/
+	$(COMPOSE) build emulator
+	@mkdir -p $(EXPERIMENT)
+	bash deploy/rotation-experiment.sh failures 300 5 > $(EXPERIMENT)/rotation-failures.json
+	bash deploy/rotation-experiment.sh theft 300 5 > $(EXPERIMENT)/rotation-theft.json
+	docker run --rm -v "$(CURDIR)/$(EXPERIMENT):/data:ro" ztmq-emulator rotation_report.py /data/rotation-failures.json /data/rotation-theft.json > $(EXPERIMENT)/rotation.md

@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from renewal import RenewalRefused, create_request, send_request
+from renewal import RenewalRefused, create_request, save, send_request
 
 log = logging.getLogger("rotation")
 
@@ -39,6 +39,8 @@ class Credentials:
         self.key = self.folder / "tls.key"
         self._next = self.folder / "next"
         self._service = service  # адрес сервиса обновления
+        # Пока он занят, файлы заменяются: можно прочитать новый ключ и старый сертификат.
+        self.lock = threading.Lock()
         self.recover()
 
     def recover(self):
@@ -58,19 +60,18 @@ class Credentials:
         self._checkpoint("ключ сохранён")
         chain = send_request(request, self.ca_file, self.cert, self.key, **self._service)
         self._checkpoint("ответ получен, но не сохранён")
-        draft = self._next / ".tls.crt.new"
-        draft.write_bytes(chain)
-        draft.replace(self._next / "tls.crt")
+        save(self._next / "tls.crt", chain)
         self._checkpoint("сертификат сохранён")
         self._switch()
 
     def _switch(self):
         # Копируем, а не переносим: пока next/ цела, замену можно начать сначала.
-        for name in ("tls.key", "tls.crt"):
-            draft = self.folder / f".{name}.new"
-            shutil.copy2(self._next / name, draft)
-            draft.replace(self.folder / name)
-            self._checkpoint(f"заменён {name}")
+        with self.lock:
+            for name, mode in (("tls.key", 0o600), ("tls.crt", 0o644)):
+                new = self._next / name
+                save(self.folder / name, new.read_bytes(), mode)
+                shutil.copystat(new, self.folder / name)  # время получения, см. received_at
+                self._checkpoint(f"заменён {name}")
         self._clean()
 
     def _clean(self):
@@ -89,11 +90,19 @@ class Credentials:
         ).stdout
         return datetime.fromisoformat(text.strip().removeprefix("notAfter=")).timestamp()
 
-    def renew_at(self, share=2 / 3):
-        """Когда обновлять: после share срока. Небольшой разброс нужен, чтобы тысячи устройств,
-        включённых одновременно, не пришли за сертификатами в одну секунду."""
-        received = self.cert.stat().st_mtime
-        return received + (self.expires_at() - received) * (share - random.uniform(0, 0.05))
+    def received_at(self):
+        return self.cert.stat().st_mtime
+
+    def renew_at(self):
+        """Когда обновлять: после двух третей срока. Небольшой разброс нужен, чтобы тысячи
+        устройств, включённых одновременно, не пришли за сертификатами в одну секунду."""
+        received = self.received_at()
+        return received + (self.expires_at() - received) * random.uniform(0.62, 0.67)
+
+    def patience(self):
+        """Сколько терпеть отказы брокера, прежде чем обновляться раньше времени: от 1 до 2%
+        срока, то есть 15-30 минут. Короткий сбой сервера не должен поднять все устройства."""
+        return (self.expires_at() - self.received_at()) * random.uniform(0.01, 0.02)
 
 
 class Rotation(threading.Thread):
@@ -101,22 +110,50 @@ class Rotation(threading.Thread):
 
     Когда новый сертификат готов, устанавливает renewed. Переключиться на него устройство
     должно само: только оно знает, когда можно прервать связь.
+
+    Если сервис отказал окончательно, причина будет в refusal: без администратора устройству
+    больше делать нечего.
     """
 
     def __init__(self, credentials):
-        super().__init__(daemon=True)
+        super().__init__(daemon=True, name=credentials.device_id)
         self.credentials = credentials
         self.renewed = threading.Event()
-        self._stopped = threading.Event()
+        self.refusal = None
+        self._wake = threading.Event()
+        self._stopped = False
+        self._alarm_at = None  # когда отказы брокера станут подозрительными
+        self._alarmed = False
 
     def stop(self):
-        self._stopped.set()
+        """Останавливает обновление. Начатый запрос доводит до конца."""
+        self._stopped = True
+        self._wake.set()
+        if self.is_alive():
+            self.join()
+
+    def report(self, accepted):
+        """Сообщает, принял ли брокер публикацию.
+
+        Если он отказывает всё время, возможно, сертификат уже обновил вор, и наш больше
+        не действует. Тогда обновляемся сразу: сервис увидит второй запрос по тому же
+        сертификату и отзовёт устройство вместе с вором."""
+        if accepted:
+            self._alarm_at, self._alarmed = None, False
+        elif self._alarm_at is None:
+            self._alarm_at = time.time() + self.credentials.patience()
+        elif not self._alarmed and time.time() >= self._alarm_at:
+            self._alarmed = True  # одного раза достаточно, дальше работают обычные повторы
+            log.warning("брокер не принимает данные, проверяю сертификат обновлением")
+            self._wake.set()
 
     def run(self):
         due = self.credentials.renew_at()
         while True:
             log.info("обновление сертификата через %.0f с", max(0, due - time.time()))
-            if self._stopped.wait(max(0, due - time.time())):
+            self._wake.wait(max(0, due - time.time()))
+            self._wake.clear()
+            if self._stopped:
                 return
             try:
                 self.credentials.renew()
@@ -127,6 +164,7 @@ class Rotation(threading.Thread):
                 if error.reason in FINAL:
                     log.error("сертификат не обновить: %s. Нужен администратор: make reissue ID=%s",
                               error.reason, self.credentials.device_id)
+                    self.refusal = error.reason
                     return
                 due = self._retry(error)
             except OSError as error:  # сервис недоступен, сюда входят и ошибки TLS

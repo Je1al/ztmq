@@ -35,6 +35,11 @@ class Device(Client):
     def send_telemetry(self, data):
         self.publish(self.telemetry_topic, data)
 
+    def listen(self):
+        """Подписывается на свои команды. После переподключения подписка вернётся сама."""
+        self.subscribe(self.commands_topic)
+        self.subscriptions.append(self.commands_topic)
+
 
 def telemetry():
     """Правдоподобные показания датчика."""
@@ -50,7 +55,9 @@ class Sensor:
     и ничего не теряет, пока нет связи."""
 
     MEMORY = 1000  # столько неотправленных показаний помним
-    CATCH_UP = 3  # больше накопленных за раз не отправляем, чтобы это не было похоже на флуд
+    # Пауза между подключениями, с: обычная и наибольшая. Частые подключения выглядят как кража
+    # ключа и снижают доверие, а из-за низкого доверия подключиться ещё труднее.
+    RECONNECT = 5, 300
 
     def __init__(self, credentials, host, port=8883, source=telemetry):
         self.credentials = credentials
@@ -60,36 +67,36 @@ class Sensor:
         self.sent = 0
         self._address = (host, port)
         self._device = None
+        self._pause = self.RECONNECT[0]
+        self._connect_after = 0
 
     def start(self):
-        """Подключается. Бросает ConnectionFailed, если это не удалось."""
-        self._connect()
+        """Обновление работает и без связи с брокером: с просроченным сертификатом к нему
+        не подключиться, но только обновление покажет, что его уже использовал вор."""
         self.rotation.start()
 
     def stop(self):
         self.rotation.stop()
-        if self._device:
-            self._device.close()
+        self._disconnect()
 
     def step(self):
-        """Снимает показание и отправляет всё, что накопилось."""
+        """Снимает показание и отправляет его вместе с одним из накопленных. Быстрее догонять
+        нельзя: больше чем двукратный рост частоты модель доверия может принять за флуд."""
         self.waiting.append(self.source())
-        if self.rotation.renewed.is_set():
+        if self.rotation.renewed.is_set() and time.monotonic() >= self._connect_after:
             self.rotation.renewed.clear()
             self._disconnect()
-        if self._device is None:
-            try:
-                self._connect()
-            except ConnectionFailed as error:
-                log.warning("нет связи: %s", error)
-                return
-        for _ in range(min(len(self.waiting), 1 + self.CATCH_UP)):
+        if self._device is None and not self._connect():
+            return
+        for _ in range(min(len(self.waiting), 2)):
             try:
                 self._device.send_telemetry(self.waiting[0])
             except Refused as error:
+                # Остаёмся на связи: доверие вернётся, только если продолжать работать.
                 log.warning("%s", error)
+                self.rotation.report(accepted=False)
                 return
-            except (TimeoutError, RuntimeError, ValueError) as error:
+            except (TimeoutError, RuntimeError, ValueError, KeyError) as error:
                 # Подтверждения нет. Сообщение могло и дойти, тогда оно придёт дважды:
                 # это лучше, чем потерять показание.
                 log.warning("не подтверждено: %s", error)
@@ -97,12 +104,36 @@ class Sensor:
                 return
             log.info("отправлено: %s", self.waiting.popleft())
             self.sent += 1
+            self._pause = self.RECONNECT[0]
+            self.rotation.report(accepted=True)
+        self._listen()
 
     def _connect(self):
+        """Подключается, если с прошлого раза прошло достаточно времени."""
+        if time.monotonic() < self._connect_after:
+            return False
+        # Разброс нужен, чтобы после сбоя брокера все устройства не вернулись разом.
+        self._connect_after = time.monotonic() + self._pause * random.uniform(1, 1.5)
+        self._pause = min(self._pause * 2, self.RECONNECT[1])
         own = self.credentials
-        device = Device(own.device_id, own.ca_file, own.cert, own.key, *self._address)
-        device.connect()
+        try:
+            with own.lock:
+                device = Device(own.device_id, own.ca_file, own.cert, own.key, *self._address, receive_commands=False)
+            device.connect()
+        except ConnectionFailed as error:
+            log.warning("нет связи: %s", error)
+            return False
         self._device = device
+        return True
+
+    def _listen(self):
+        """Подписывается на команды, когда телеметрию уже приняли. При подключении рано: в
+        карантине подписка запрещена, и отказ не должен мешать отправлять данные."""
+        if not self._device.subscriptions:
+            try:
+                self._device.listen()
+            except (Refused, TimeoutError) as error:
+                log.warning("команды не приходят: %s", error)
 
     def _disconnect(self):
         # Сначала закрываем прежнее подключение: два одновременных с одним именем брокер
@@ -132,14 +163,12 @@ def main():
         log.error("нет сертификата для %s, выпустите: make certs DEVICES=%s", args.id, args.id)
         return 1
     sensor = Sensor(Credentials(args.id, args.certs / "ca/root_ca.crt", own), args.host, args.port)
-    try:
-        sensor.start()
-    except ConnectionFailed as error:
-        log.error("не подключились: %s", error)
-        return 1
+    sensor.start()
     try:
         while not stop.is_set():
             sensor.step()
+            if sensor.rotation.refusal:
+                return 1
             if args.count and sensor.sent >= args.count:
                 break
             stop.wait(args.interval)

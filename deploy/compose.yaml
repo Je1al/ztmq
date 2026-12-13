@@ -80,10 +80,11 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
     security_opt: ["no-new-privileges:true"]
     healthcheck:
-      # Здоров, пока ни один сертификат не прожил 95% срока.
+      # Обновление начинается после 66% срока. Если сертификат прожил 75%, два часа попыток
+      # уже не удались, а в запасе ещё шесть часов.
       test:
         - CMD-SHELL
-        - for s in broker identity; do step certificate needs-renewal /certs/$$s/tls.crt --expires-in 95%; [ $$? -eq 1 ] || exit 1; done
+        - for s in broker identity; do step certificate needs-renewal /certs/$$s/tls.crt --expires-in 75%; [ $$? -eq 1 ] || exit 1; done
       interval: 5s
       timeout: 5s
       retries: 6

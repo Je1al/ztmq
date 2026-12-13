@@ -20,6 +20,8 @@ Kubernetes и GitOps запланированы позже.
 | `make test-trust` | Проверяет trust-сервис и модель доверия |
 | `make test-identity` | Проверяет identity-сервис |
 | `make test-rotation DURATION=300` | Проверяет ротацию на сжатых сутках |
+| `make test-outages OUTAGES=300` | Во время обновлений убивает сервисы и отключает устройства |
+| `make experiment-rotation` | Эксперимент со сбоями и кражей ключа, около 15 минут |
 | `make trust-false-positives` | Измеряет её ложные срабатывания, около минуты |
 | `make test-faults` | Проверяет сбои OPA и trust-сервиса |
 | `make registry` | Показывает реестр сертификатов и отзывы |

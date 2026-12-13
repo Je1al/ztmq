@@ -11,6 +11,8 @@ import os
 import shutil
 import ssl
 import socket
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -18,8 +20,10 @@ from pathlib import Path
 
 import unix_http
 from console import Operator
+from cutter import Cutter
 from device import Device, Sensor
-from rotation import Credentials
+from renewal import RenewalRefused
+from rotation import Credentials, Rotation
 from test_access import CA, CERTS, HOST
 from test_revocation import CONTROL_SOCKET
 from test_theft import revocation
@@ -46,6 +50,8 @@ class Unplugged(Credentials):
     fail_at = None
 
     def _checkpoint(self, step):
+        if step.startswith("заменён") and not self.lock.locked():
+            raise AssertionError("файлы заменяются, а прочитать их никто не мешает")
         if step == self.fail_at:
             raise PowerLoss(step)
 
@@ -138,6 +144,73 @@ class RotationTest(unittest.TestCase):
                 client.send_telemetry({"after": step})
                 client.close()
                 time.sleep(4)  # прежний сертификат гаснет, и частота обновлений остаётся в пределах
+
+    def test_answer_is_cut_short(self):
+        """Связь рвётся на разных байтах ответа. Устройство должно повторять запрос само, пока
+        не получит сертификат целиком."""
+        name = "device-cut"
+        # Рукопожатие TLS занимает около 2,5 КБ, дальше идёт сам ответ.
+        limits = iter([0, 1000, 2500, 3000, 3500, 4000, 4500])
+        cutter = Cutter(("identity", 8444), lambda: next(limits, None))
+        self.addCleanup(cutter.close)
+        credentials = Credentials(name, CA, self.copy(name), host="localhost", port=cutter.port)
+        before = credentials.cert.read_bytes()
+        credentials.renew_at = lambda: time.time()  # обновляться пора уже сейчас
+        rotation = Rotation(credentials)
+        rotation._retry = lambda error: time.time() + 0.1
+        rotation.start()
+        self.addCleanup(rotation.stop)
+        self.assertTrue(rotation.renewed.wait(20), f"обновление остановилось, обрывов {cutter.cut}")
+        rotation.stop()
+        self.assertGreaterEqual(cutter.cut, 4)
+        self.assertNotEqual(credentials.cert.read_bytes(), before)
+        self.assertIsNone(revocation(name), "обрыв связи принят за кражу")
+
+    def robbed(self, name):
+        """Устройство с коротким сертификатом и его точная копия у вора."""
+        forget(name)
+        owner = Credentials(name, CA, self.copy(name))
+        owner.renew()
+        thief = Credentials(name, CA, shutil.copytree(owner.folder, self.folder / "thief"))
+        return owner, thief
+
+    def test_owner_returns_after_expiry(self):
+        """Вор обновил сертификат, пока хозяин был выключен. Хозяин включился, когда его
+        собственный уже истёк: к брокеру с ним не подключиться, но о краже он сообщить должен."""
+        name = "device-robbed"
+        owner, thief = self.robbed(name)
+        thief.renew()
+        time.sleep(max(0, owner.expires_at() - time.time()) + 1)
+        certs = self.folder / "certs"
+        shutil.copytree(owner.folder, certs / "devices" / name)
+        shutil.copytree(Path(CA).parent, certs / "ca")
+        program = subprocess.run(
+            [sys.executable, "device.py", "--host", HOST, "--certs", str(certs), "--id", name],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertRegex(revocation(name) or "кража не обнаружена", "^кража ключа", program.stderr)
+        self.assertEqual(program.returncode, 1)
+        self.assertIn("make reissue", program.stderr)
+
+    def test_quiet_thief_is_noticed_by_working_owner(self):
+        """Вор тихо обновил сертификат работающего устройства. Хозяин замечает, что брокер ему
+        отказывает, и не ждёт планового обновления, чтобы выяснить почему."""
+        name = "device-quiet"
+        owner, thief = self.robbed(name)
+        sensor = Sensor(owner, HOST)
+        sensor.start()
+        self.addCleanup(sensor.stop)
+        sensor.step()
+        thief.renew()
+        stolen = time.monotonic()
+        while revocation(name) is None and time.monotonic() < stolen + 14:
+            sensor.step()
+            time.sleep(INTERVAL)
+        noticed = time.monotonic() - stolen
+        print(f"\nкража обнаружена через {noticed:.1f} с")
+        self.assertRegex(revocation(name) or "кража не обнаружена", "^кража ключа")
+        # Прежний сертификат гаснет через 3 с, плановое обновление через 10 с.
+        self.assertLess(noticed, 7, "хозяин дождался планового обновления")
 
 
 if __name__ == "__main__":

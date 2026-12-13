@@ -1,0 +1,333 @@
+{
+ "part": "theft",
+ "date": "2026-12-13",
+ "term_s": 120,
+ "duration_s": 300.0,
+ "devices": [
+  {
+   "scenario": "quiet",
+   "id": "rot-quiet-1",
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 0b33ed3ecece уже обновили с другим ключом 2026-12-13 02:07:25 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 3.1
+  },
+  {
+   "scenario": "quiet",
+   "id": "rot-quiet-2",
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 3275ddf029d3 уже обновили с другим ключом 2026-12-13 02:07:17 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 2.61
+  },
+  {
+   "scenario": "quiet",
+   "id": "rot-quiet-3",
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 472d58acf463 уже обновили с другим ключом 2026-12-13 02:06:54 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 3.61
+  },
+  {
+   "scenario": "quiet",
+   "id": "rot-quiet-4",
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 2bd494862aa4 уже обновили с другим ключом 2026-12-13 02:07:18 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 3.12
+  },
+  {
+   "scenario": "quiet",
+   "id": "rot-quiet-5",
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат ddd79752dd14 уже обновили с другим ключом 2026-12-13 02:07:28 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 3.2
+  },
+  {
+   "scenario": "back",
+   "id": "rot-back-1",
+   "thief_last_s": 41.55,
+   "score": 70,
+   "thief_messages": 81,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат bbbdca406ebf уже обновили с другим ключом 2026-12-13 02:07:05 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 42.08,
+   "revoked_after_back_s": 6.14
+  },
+  {
+   "scenario": "back",
+   "id": "rot-back-2",
+   "thief_last_s": 35.5,
+   "score": 70,
+   "thief_messages": 71,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 64f72e911a6e уже обновили с другим ключом 2026-12-13 02:07:31 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 36.0,
+   "revoked_after_back_s": 0.05
+  },
+  {
+   "scenario": "back",
+   "id": "rot-back-3",
+   "thief_last_s": 42.03,
+   "score": 70,
+   "thief_messages": 82,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 14f5eb077377 уже обновили с другим ключом 2026-12-13 02:06:56 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 42.52,
+   "revoked_after_back_s": 6.61
+  },
+  {
+   "scenario": "back",
+   "id": "rot-back-4",
+   "thief_last_s": 41.01,
+   "score": 70,
+   "thief_messages": 80,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 7f6e0e6f6974 уже обновили с другим ключом 2026-12-13 02:07:08 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 41.53,
+   "revoked_after_back_s": 5.62
+  },
+  {
+   "scenario": "back",
+   "id": "rot-back-5",
+   "thief_last_s": 35.46,
+   "score": 70,
+   "thief_messages": 71,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 54080270ab35 уже обновили с другим ключом 2026-12-13 02:07:22 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 35.96,
+   "revoked_after_back_s": 0.04
+  },
+  {
+   "scenario": "expired",
+   "id": "rot-expired-1",
+   "thief_last_s": 131.09,
+   "score": 70,
+   "thief_messages": 260,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат f8455a8708ce уже обновили с другим ключом 2026-12-13 02:07:10 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 131.57,
+   "revoked_after_back_s": 0.03
+  },
+  {
+   "scenario": "expired",
+   "id": "rot-expired-2",
+   "thief_last_s": 131.19,
+   "score": 70,
+   "thief_messages": 260,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 89a06e8bdd06 уже обновили с другим ключом 2026-12-13 02:07:26 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 131.58,
+   "revoked_after_back_s": 0.03
+  },
+  {
+   "scenario": "expired",
+   "id": "rot-expired-3",
+   "thief_last_s": 131.04,
+   "score": 70,
+   "thief_messages": 260,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 65e9f5291a05 уже обновили с другим ключом 2026-12-13 02:06:57 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 131.51,
+   "revoked_after_back_s": 0.05
+  },
+  {
+   "scenario": "expired",
+   "id": "rot-expired-4",
+   "thief_last_s": 131.55,
+   "score": 70,
+   "thief_messages": 261,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат 5ab6aea9b5c9 уже обновили с другим ключом 2026-12-13 02:06:47 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 131.55,
+   "revoked_after_back_s": 0.06
+  },
+  {
+   "scenario": "expired",
+   "id": "rot-expired-5",
+   "thief_last_s": 131.14,
+   "score": 70,
+   "thief_messages": 260,
+   "certificates": 1,
+   "revoked": "кража ключа: сертификат e9b8403a186d уже обновили с другим ключом 2026-12-13 02:07:22 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 131.47,
+   "revoked_after_back_s": 0.03
+  },
+  {
+   "scenario": "late",
+   "id": "rot-late-1",
+   "thief_refused": "certificate_revoked",
+   "certificates": 2,
+   "revoked": "кража ключа: сертификат dc2870fe1b70 уже обновили с другим ключом 2026-12-13 02:07:51 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 23.25,
+   "revoked_after_back_s": 0.02
+  },
+  {
+   "scenario": "late",
+   "id": "rot-late-2",
+   "thief_refused": "certificate_revoked",
+   "certificates": 2,
+   "revoked": "кража ключа: сертификат c37914e67a12 уже обновили с другим ключом 2026-12-13 02:07:53 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 41.58,
+   "revoked_after_back_s": 0.04
+  },
+  {
+   "scenario": "late",
+   "id": "rot-late-3",
+   "thief_refused": "certificate_revoked",
+   "certificates": 2,
+   "revoked": "кража ключа: сертификат abc6bd31a0d5 уже обновили с другим ключом 2026-12-13 02:07:49 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 56.24,
+   "revoked_after_back_s": 0.01
+  },
+  {
+   "scenario": "late",
+   "id": "rot-late-4",
+   "thief_refused": "certificate_revoked",
+   "certificates": 2,
+   "revoked": "кража ключа: сертификат c3fc5fd88df1 уже обновили с другим ключом 2026-12-13 02:07:53 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 27.94,
+   "revoked_after_back_s": 0.04
+  },
+  {
+   "scenario": "late",
+   "id": "rot-late-5",
+   "thief_refused": "certificate_revoked",
+   "certificates": 2,
+   "revoked": "кража ключа: сертификат 71e6f1e3e972 уже обновили с другим ключом 2026-12-13 02:07:51 с адреса 172.19.0.4, а теперь с адреса 172.19.0.4",
+   "revoked_after_stolen_s": 44.07,
+   "revoked_after_back_s": 0.02
+  },
+  {
+   "scenario": "passive",
+   "id": "rot-passive-1",
+   "expires_s": 78.81,
+   "thief_last_s": 78.34,
+   "thief_messages": 156,
+   "certificates": 1
+  },
+  {
+   "scenario": "passive",
+   "id": "rot-passive-2",
+   "expires_s": 94.03,
+   "thief_last_s": 93.55,
+   "thief_messages": 186,
+   "certificates": 1
+  },
+  {
+   "scenario": "passive",
+   "id": "rot-passive-3",
+   "expires_s": 102.1,
+   "thief_last_s": 101.63,
+   "thief_messages": 202,
+   "certificates": 1
+  },
+  {
+   "scenario": "passive",
+   "id": "rot-passive-4",
+   "expires_s": 83.91,
+   "thief_last_s": 83.44,
+   "thief_messages": 166,
+   "certificates": 1
+  },
+  {
+   "scenario": "passive",
+   "id": "rot-passive-5",
+   "expires_s": 99.59,
+   "thief_last_s": 99.13,
+   "thief_messages": 197,
+   "certificates": 1
+  },
+  {
+   "scenario": "gone",
+   "id": "rot-gone-1",
+   "thief_last_s": 240.01,
+   "thief_messages": 475,
+   "score": 70,
+   "certificates": 1
+  },
+  {
+   "scenario": "gone",
+   "id": "rot-gone-2",
+   "thief_last_s": 268.43,
+   "thief_messages": 531,
+   "score": 70,
+   "certificates": 1
+  },
+  {
+   "scenario": "gone",
+   "id": "rot-gone-3",
+   "thief_last_s": 274.97,
+   "thief_messages": 544,
+   "score": 70,
+   "certificates": 1
+  },
+  {
+   "scenario": "gone",
+   "id": "rot-gone-4",
+   "thief_last_s": 244.65,
+   "thief_messages": 484,
+   "score": 70,
+   "certificates": 1
+  },
+  {
+   "scenario": "gone",
+   "id": "rot-gone-5",
+   "thief_last_s": 268.4,
+   "thief_messages": 531,
+   "score": 70,
+   "certificates": 1
+  },
+  {
+   "scenario": "control",
+   "id": "rot-control-1",
+   "taken": 592,
+   "confirmed": 592,
+   "works": true,
+   "certificates": 4,
+   "score": 70,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "control",
+   "id": "rot-control-2",
+   "taken": 592,
+   "confirmed": 592,
+   "works": true,
+   "certificates": 4,
+   "score": 70,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "control",
+   "id": "rot-control-3",
+   "taken": 592,
+   "confirmed": 592,
+   "works": true,
+   "certificates": 4,
+   "score": 70,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "control",
+   "id": "rot-control-4",
+   "taken": 593,
+   "confirmed": 593,
+   "works": true,
+   "certificates": 4,
+   "score": 70,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "control",
+   "id": "rot-control-5",
+   "taken": 593,
+   "confirmed": 593,
+   "works": true,
+   "certificates": 4,
+   "score": 70,
+   "penalty": null,
+   "lost": 0
+  }
+ ]
+}

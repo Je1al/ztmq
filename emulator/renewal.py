@@ -24,22 +24,35 @@ class RenewalRefused(Exception):
         self.reason = reason
 
 
+def save(path, data, mode=0o644):
+    """Записывает файл так, чтобы после отключения питания на диске был либо прежний файл,
+    либо новый целиком. fsync нужен, потому что иначе данные ещё какое-то время лежат
+    только в памяти."""
+    path = Path(path)
+    draft = path.with_name(f".{path.name}.new")
+    draft.unlink(missing_ok=True)
+    with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+    draft.replace(path)
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)  # запоминаем и саму замену имени
+    finally:
+        os.close(folder)
+
+
 def create_request(device_id, key_file):
     """Возвращает запрос на сертификат (CSR) в PEM. Ключ P-256 берёт из key_file, а если его
     там ещё нет, создаёт."""
     key_file = Path(key_file)
     if not key_file.exists():
-        # Сначала пишем рядом: оборванная запись не должна оставить половину ключа.
-        draft = key_file.with_suffix(".tmp")
-        previous = os.umask(0o077)  # ключ читает только владелец
-        try:
-            subprocess.run(
-                ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(draft)],
-                check=True, capture_output=True,
-            )
-        finally:
-            os.umask(previous)
-        draft.replace(key_file)
+        key = subprocess.run(
+            ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"],
+            check=True, capture_output=True,
+        ).stdout
+        save(key_file, key, 0o600)  # ключ читает только владелец
     return subprocess.run(
         ["openssl", "req", "-new", "-key", str(key_file), "-subj", f"/CN={device_id}",
          "-addext", f"subjectAltName=DNS:{device_id}"],
@@ -48,7 +61,9 @@ def create_request(device_id, key_file):
 
 
 def send_request(request, ca_file, cert_file, key_file, host="identity", port=8444, timeout=15):
-    """Отправляет запрос и возвращает новый сертификат с цепочкой в PEM."""
+    """Отправляет запрос и возвращает новый сертификат с цепочкой в PEM.
+
+    При отказе сервиса бросает RenewalRefused, при любых неполадках со связью OSError."""
     tls = ssl.create_default_context(cafile=ca_file)
     tls.minimum_version = ssl.TLSVersion.TLSv1_3
     if cert_file:
@@ -58,6 +73,8 @@ def send_request(request, ca_file, cert_file, key_file, host="identity", port=84
         connection.request("POST", "/renew", request, {"Content-Type": "application/pkcs10"})
         response = connection.getresponse()
         body = response.read()
+    except http.client.HTTPException as error:  # ответ оборвался на середине
+        raise ConnectionError(f"связь оборвалась: {error!r}") from error
     finally:
         connection.close()
     if response.status != 200:
@@ -72,4 +89,4 @@ def renew(device_id, ca_file, current, target, **options):
     current, target = Path(current), Path(target)
     request = create_request(device_id, target / "tls.key")
     chain = send_request(request, ca_file, current / "tls.crt", current / "tls.key", **options)
-    (target / "tls.crt").write_bytes(chain)
+    save(target / "tls.crt", chain)

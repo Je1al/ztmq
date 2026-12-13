@@ -1,0 +1,313 @@
+{
+ "part": "failures",
+ "date": "2026-12-13",
+ "term_s": 60,
+ "duration_s": 300.0,
+ "devices": [
+  {
+   "scenario": "steady",
+   "id": "rot-steady-1",
+   "taken": 550,
+   "confirmed": 550,
+   "works": true,
+   "certificates": 9,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "steady",
+   "id": "rot-steady-2",
+   "taken": 544,
+   "confirmed": 544,
+   "works": true,
+   "certificates": 10,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "steady",
+   "id": "rot-steady-3",
+   "taken": 533,
+   "confirmed": 533,
+   "works": true,
+   "certificates": 10,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "steady",
+   "id": "rot-steady-4",
+   "taken": 519,
+   "confirmed": 519,
+   "works": true,
+   "certificates": 9,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "steady",
+   "id": "rot-steady-5",
+   "taken": 563,
+   "confirmed": 563,
+   "works": true,
+   "certificates": 10,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "badlink",
+   "id": "rot-badlink-1",
+   "taken": 577,
+   "confirmed": 577,
+   "cut": 10,
+   "works": true,
+   "certificates": 10,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "badlink",
+   "id": "rot-badlink-2",
+   "taken": 534,
+   "confirmed": 534,
+   "cut": 14,
+   "works": true,
+   "certificates": 9,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "badlink",
+   "id": "rot-badlink-3",
+   "taken": 559,
+   "confirmed": 559,
+   "cut": 11,
+   "works": true,
+   "certificates": 10,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "badlink",
+   "id": "rot-badlink-4",
+   "taken": 526,
+   "confirmed": 526,
+   "cut": 13,
+   "works": true,
+   "certificates": 8,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "badlink",
+   "id": "rot-badlink-5",
+   "taken": 534,
+   "confirmed": 534,
+   "cut": 12,
+   "works": true,
+   "certificates": 8,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "power",
+   "id": "rot-power-1",
+   "kills": {
+    "до получения сертификата": 5,
+    "во время замены файлов": 0,
+    "сразу после замены": 6
+   },
+   "works": true,
+   "certificates": 8,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "power",
+   "id": "rot-power-2",
+   "kills": {
+    "до получения сертификата": 6,
+    "во время замены файлов": 3,
+    "сразу после замены": 7
+   },
+   "works": true,
+   "certificates": 10,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "power",
+   "id": "rot-power-3",
+   "kills": {
+    "до получения сертификата": 3,
+    "во время замены файлов": 2,
+    "сразу после замены": 4
+   },
+   "works": true,
+   "certificates": 9,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "power",
+   "id": "rot-power-4",
+   "kills": {
+    "до получения сертификата": 2,
+    "во время замены файлов": 1,
+    "сразу после замены": 7
+   },
+   "works": true,
+   "certificates": 10,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "power",
+   "id": "rot-power-5",
+   "kills": {
+    "до получения сертификата": 8,
+    "во время замены файлов": 0,
+    "сразу после замены": 4
+   },
+   "works": true,
+   "certificates": 9,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "asleep",
+   "id": "rot-asleep-1",
+   "taken": 223,
+   "confirmed": 223,
+   "works": true,
+   "certificates": 11,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "asleep",
+   "id": "rot-asleep-2",
+   "taken": 121,
+   "confirmed": 121,
+   "works": true,
+   "certificates": 7,
+   "score": 73,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "asleep",
+   "id": "rot-asleep-3",
+   "taken": 207,
+   "confirmed": 207,
+   "works": true,
+   "certificates": 11,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "asleep",
+   "id": "rot-asleep-4",
+   "taken": 212,
+   "confirmed": 212,
+   "works": true,
+   "certificates": 9,
+   "score": 100,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "asleep",
+   "id": "rot-asleep-5",
+   "taken": 139,
+   "confirmed": 139,
+   "works": true,
+   "certificates": 10,
+   "score": 86,
+   "penalty": null,
+   "lost": 0
+  },
+  {
+   "scenario": "bootloop",
+   "id": "rot-bootloop-1",
+   "lowest": 30,
+   "quarantine_s": 25.2,
+   "taken": 558,
+   "confirmed": 558,
+   "works": true,
+   "certificates": 12,
+   "score": 100,
+   "penalty": "connects",
+   "lost": 0
+  },
+  {
+   "scenario": "bootloop",
+   "id": "rot-bootloop-2",
+   "lowest": 40,
+   "quarantine_s": 27.7,
+   "taken": 530,
+   "confirmed": 530,
+   "works": true,
+   "certificates": 11,
+   "score": 100,
+   "penalty": "connects",
+   "lost": 0
+  },
+  {
+   "scenario": "bootloop",
+   "id": "rot-bootloop-3",
+   "lowest": 30,
+   "quarantine_s": 22.2,
+   "taken": 577,
+   "confirmed": 577,
+   "works": true,
+   "certificates": 11,
+   "score": 100,
+   "penalty": "connects",
+   "lost": 0
+  },
+  {
+   "scenario": "bootloop",
+   "id": "rot-bootloop-4",
+   "lowest": 30,
+   "quarantine_s": 38.4,
+   "taken": 561,
+   "confirmed": 561,
+   "works": true,
+   "certificates": 12,
+   "score": 100,
+   "penalty": "connects",
+   "lost": 0
+  },
+  {
+   "scenario": "bootloop",
+   "id": "rot-bootloop-5",
+   "lowest": 30,
+   "quarantine_s": 25.2,
+   "taken": 559,
+   "confirmed": 559,
+   "works": true,
+   "certificates": 11,
+   "score": 100,
+   "penalty": "connects",
+   "lost": 0
+  }
+ ]
+}

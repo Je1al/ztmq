@@ -45,6 +45,12 @@ case "${1:-}" in
   *) usage ;;
 esac
 
+# Команда make и сервис rotator могут выпускать сертификат одновременно. Второй подождёт первого
+# и увидит, что выпускать уже нечего. Иначе ключ одного мог бы остаться с сертификатом другого.
+mkdir -p "$dir"
+exec 9< "$dir"
+flock 9
+
 # Сертификат годится, если он от нашего CA, подходит к ключу и прожил меньше двух третей срока.
 still_good() {
   [ -f "$dir/tls.crt" ] && [ -f "$dir/tls.key" ] || return 1
@@ -69,7 +75,7 @@ step ca certificate "$name" "$tmp/tls.crt" "$tmp/tls.key" "${sans[@]}" \
   --ca-url https://step-ca:9000 --root /issuer/root_ca.crt \
   --not-after "${CERT_LIFETIME:-24h}"
 
-mkdir -p "$dir" /certs/ca
+mkdir -p /certs/ca
 cmp -s /issuer/root_ca.crt /certs/ca/root_ca.crt || cp /issuer/root_ca.crt /certs/ca/root_ca.crt
 chmod 644 /certs/ca/root_ca.crt
 
