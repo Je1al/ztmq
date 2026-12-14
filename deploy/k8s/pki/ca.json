@@ -1,0 +1,89 @@
+{
+  "root": "/secrets/root_ca.crt",
+  "crt": "/secrets/intermediate_ca.crt",
+  "key": "/secrets/intermediate_ca_key",
+  "address": ":9000",
+  "dnsNames": [
+    "step-ca"
+  ],
+  "logger": {
+    "format": "text"
+  },
+  "db": {
+    "type": "badgerv2",
+    "dataSource": "/db"
+  },
+  "authority": {
+    "provisioners": [
+      {
+        "type": "JWK",
+        "name": "services",
+        "claims": {
+          "minTLSCertDuration": "5m0s",
+          "defaultTLSCertDuration": "24h0m0s",
+          "maxTLSCertDuration": "24h0m0s",
+          "disableRenewal": true,
+          "allowRenewalAfterExpiry": false
+        },
+        "options": {
+          "x509": {
+            "templateFile": "/templates/service.tpl"
+          }
+        }
+      },
+      {
+        "type": "JWK",
+        "name": "devices",
+        "claims": {
+          "minTLSCertDuration": "5m0s",
+          "defaultTLSCertDuration": "24h0m0s",
+          "maxTLSCertDuration": "24h0m0s",
+          "disableRenewal": true,
+          "allowRenewalAfterExpiry": false
+        },
+        "options": {
+          "x509": {
+            "templateFile": "/templates/device.tpl"
+          }
+        }
+      },
+      {
+        "type": "JWK",
+        "name": "operators",
+        "claims": {
+          "minTLSCertDuration": "5m0s",
+          "defaultTLSCertDuration": "24h0m0s",
+          "maxTLSCertDuration": "24h0m0s",
+          "disableRenewal": true,
+          "allowRenewalAfterExpiry": false
+        },
+        "options": {
+          "x509": {
+            "templateFile": "/templates/operator.tpl"
+          }
+        }
+      },
+      {
+        "type": "JWK",
+        "name": "renewals",
+        "claims": {
+          "minTLSCertDuration": "5m0s",
+          "defaultTLSCertDuration": "24h0m0s",
+          "maxTLSCertDuration": "24h0m0s",
+          "disableRenewal": true,
+          "allowRenewalAfterExpiry": false
+        },
+        "options": {
+          "x509": {
+            "templateFile": "/templates/device.tpl"
+          }
+        }
+      }
+    ]
+  },
+  "tls": {
+    "minVersion": 1.3,
+    "maxVersion": 1.3,
+    "renegotiation": false
+  }
+}

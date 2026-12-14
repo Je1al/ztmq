@@ -7,24 +7,8 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 
-node=k3d-ztmq-server-0
-free=ztmq-check              # пространство без правил, создаётся только на время проверки
-spaces="ztmq-pki ztmq ztmq-devices"
-failed=0
+source lib.sh
 
-k() { kubectl --context k3d-ztmq "$@"; }
-check() { # check <название> <команда>...: команда должна выполниться
-  local name=$1 out
-  shift
-  if out=$("$@" 2>&1); then echo "  ok    $name"; else echo "  FAIL  $name"; echo "$out" | head -5; failed=1; fi
-}
-refuse() { # refuse <название> <слово из причины> <команда>...: должен быть отказ именно по этой причине
-  local name=$1 reason=$2 out
-  shift 2
-  if out=$("$@" 2>&1); then echo "  FAIL  $name: разрешено"; failed=1
-  elif grep -q "$reason" <<< "$out"; then echo "  ok    $name"
-  else echo "  FAIL  $name: отказ по другой причине"; echo "$out" | head -5; failed=1; fi
-}
 cleanup() {
   k delete namespace $free --ignore-not-found --wait=false >/dev/null 2>&1
   for space in $spaces; do k -n "$space" delete pod probe early --ignore-not-found --wait=false >/dev/null 2>&1; done
@@ -62,22 +46,14 @@ for space in $free $spaces; do k -n "$space" apply -f probe.yaml >/dev/null; don
 for space in $free $spaces; do
   check "$space: под запущен" k -n "$space" wait --for=condition=Ready pod/probe --timeout=90s
 done
-pod_ip() { k -n "$1" get pod probe -o jsonpath='{.status.podIP}'; }
 api=$(k get service kubernetes -o jsonpath='{.spec.clusterIP}')
 dns=$(k -n kube-system get service kube-dns -o jsonpath='{.spec.clusterIP}')
 host=$(k get node $node -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
 
-# Обе команды отвечают open или closed. Любой другой ответ значит, что проверка не состоялась.
-tcp() { k -n "$1" exec probe -- sh -c "nc -w 2 $2 $3 < /dev/null > /dev/null 2>&1 && echo open || echo closed"; }
+# Как и tcp, отвечает open или closed.
 resolve() {
   k -n "$1" exec probe -- sh -c \
     "timeout 4 nslookup kubernetes.default.svc.cluster.local $dns > /dev/null 2>&1 && echo open || echo closed"
-}
-answer() { # answer <ожидаемый ответ> <команда>...
-  local expected=$1 got
-  shift
-  got=$("$@" 2>&1)
-  [ "$got" = "$expected" ] || { echo "ответ: $got"; return 1; }
 }
 
 # Куда: название, адрес, порт
@@ -134,5 +110,4 @@ check "контроль: обычные настройки лежат в баз�
 hidden() { ! stored "$1"; }
 check "секреты в базе кластера зашифрованы" hidden ztmq-secret-marker
 
-if [ "$failed" -ne 0 ]; then echo "Есть ошибки"; exit 1; fi
-echo "Все проверки пройдены"
+finish

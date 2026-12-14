@@ -5,3 +5,4 @@ namespace: ztmq
 resources:
   - namespace.yaml
   - ../defaults
+  - to-step-ca.yaml

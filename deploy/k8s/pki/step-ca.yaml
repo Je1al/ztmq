@@ -1,0 +1,136 @@
+# Постоянный адрес внутри кластера. Он записан в подах, которым нужен CA, поэтому им не нужен
+# DNS: через DNS можно незаметно выносить данные из закрытой сети.
+apiVersion: v1
+kind: Service
+metadata:
+  name: step-ca
+spec:
+  clusterIP: 10.43.0.90
+  selector:
+    app: step-ca
+  ports:
+    - port: 9000
+---
+# Обратиться к CA могут только сервисы из ztmq с этой меткой. Устройства не могут.
+# Сам CA не подключается никуда.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: step-ca
+spec:
+  podSelector:
+    matchLabels:
+      app: step-ca
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ztmq
+          podSelector:
+            matchLabels:
+              ztmq/needs-ca: "true"
+      ports:
+        - port: 9000
+---
+# StatefulSet, а не Deployment: он гарантирует, что два CA не откроют одну базу одновременно.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: step-ca
+spec:
+  serviceName: step-ca
+  replicas: 1
+  selector:
+    matchLabels:
+      app: step-ca
+  template:
+    metadata:
+      labels:
+        app: step-ca
+    spec:
+      terminationGracePeriodSeconds: 10
+      enableServiceLinks: false
+      hostAliases: # CA спрашивает и сам себя, когда сертификат выпускает администратор
+        - ip: 127.0.0.1
+          hostnames: [step-ca]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # В git лежат правила CA, но не ключи: у каждого кластера они свои. Здесь к каждому
+        # провижинеру добавляется открытый ключ.
+        - name: add-keys
+          image: &image smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+          command: [sh, -c]
+          args:
+            - >-
+              jq -e --slurpfile keys /secrets/keys.json
+              '.authority.provisioners[] |= (.name as $name | .key = ($keys[0][$name] // error("нет ключа " + $name)))'
+              /base/ca.json > /config/ca.json
+          securityContext: &limits
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: base, mountPath: /base}
+            - {name: config, mountPath: /config}
+            - {name: secrets, mountPath: /secrets}
+      containers:
+        - name: step-ca
+          image: *image
+          command: [step-ca, --password-file, /secrets/password, /config/ca.json]
+          securityContext:
+            <<: *limits
+            capabilities:
+              drop: [ALL]
+              # Программе оно не нужно, порт 9000. Но разрешение записано в её файл, и без него
+              # ядро отказывается её запускать.
+              add: [NET_BIND_SERVICE]
+          ports:
+            - containerPort: 9000
+          readinessProbe:
+            httpGet: {path: /health, port: 9000, scheme: HTTPS}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: 9000, scheme: HTTPS}
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+            - {name: templates, mountPath: /templates}
+            - {name: db, mountPath: /db}
+            - {name: home, mountPath: /home/step}
+      volumes:
+        - name: base
+          configMap:
+            name: step-ca
+        - name: templates
+          configMap:
+            name: ca-templates
+        - name: secrets # создаёт bootstrap.sh
+          secret:
+            secretName: step-ca
+            defaultMode: 0440
+        - name: config
+          emptyDir: {sizeLimit: 1Mi}
+        - name: home
+          emptyDir: {sizeLimit: 1Mi}
+  volumeClaimTemplates:
+    # Выпущенные сертификаты и использованные токены: один токен нельзя применить дважды.
+    - metadata:
+        name: db
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi

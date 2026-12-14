@@ -227,6 +227,8 @@ k8s-up: $(CALICO) ## Создать или запустить кластер Kub
 	$(K8S) -n kube-system wait --for=condition=Available deployment/coredns --timeout=180s
 	$(K8S) wait --for=condition=Ready node --all --timeout=120s
 	$(K8S) apply --server-side --force-conflicts -k deploy/k8s
+	@bash deploy/k8s/pki/bootstrap.sh
+	$(K8S) -n ztmq-pki rollout status statefulset/step-ca --timeout=600s
 
 k8s-down: ## Остановить кластер, данные сохраняются
 	k3d cluster stop ztmq
@@ -234,5 +236,6 @@ k8s-down: ## Остановить кластер, данные сохраняю�
 k8s-delete: ## Удалить кластер вместе со всеми данными
 	k3d cluster delete ztmq
 
-test-k8s: ## Проверить, что в кластере запрещено всё лишнее
+test-k8s: ## Проверить запреты в кластере и CA
 	@bash deploy/k8s/tests/test-cluster.sh
+	@bash deploy/k8s/tests/test-pki.sh

@@ -1,0 +1,21 @@
+# Сервисы с этой меткой могут обращаться к CA, остальные нет. Вторая половина разрешения
+# у самого CA: ../pki/step-ca.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-step-ca
+spec:
+  podSelector:
+    matchLabels:
+      ztmq/needs-ca: "true"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ztmq-pki
+          podSelector:
+            matchLabels:
+              app: step-ca
+      ports:
+        - port: 9000

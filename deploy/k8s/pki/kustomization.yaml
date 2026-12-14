@@ -1,7 +1,12 @@
-# Удостоверяющий центр.
+# Удостоверяющий центр. Ключей здесь нет, их создаёт bootstrap.sh.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: ztmq-pki
 resources:
   - namespace.yaml
   - ../defaults
+  - ../../pki # шаблоны сертификатов
+  - step-ca.yaml
+configMapGenerator:
+  - name: step-ca
+    files: [ca.json]
