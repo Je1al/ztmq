@@ -52,7 +52,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s ca emulator watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s bench-k8s ca emulator watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -261,6 +261,13 @@ k8s-down: ## Остановить кластер, данные сохраняю�
 
 k8s-delete: ## Удалить кластер вместе со всеми данными
 	k3d cluster delete ztmq
+
+# Занимает около 18 минут. Обе системы работают одновременно, генератор нагружает их по очереди.
+# Короткая проверка: make bench-k8s BENCH_ARGS='--repeats 1 --duration 1'
+bench-k8s: up k8s-up ## Сравнить скорость в Docker Compose и Kubernetes, результат в docs/measurements/
+	$(COMPOSE) build emulator
+	bash deploy/k8s/bench/run.sh $(BENCH_ARGS) > docs/measurements/k8s-raw.json
+	docker run --rm -i ztmq-emulator bench_report.py < docs/measurements/k8s-raw.json > docs/measurements/k8s.md
 
 test-k8s: ## Проверить кластер: запреты, CA и всю систему
 	@bash deploy/k8s/tests/test-cluster.sh

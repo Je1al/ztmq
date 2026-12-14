@@ -1,0 +1,12 @@
+# Для make bench-k8s: генератор нагрузки подключён сразу к двум сетям, Compose и кластера,
+# и по очереди нагружает оба варианта.
+services:
+  access-check:
+    networks: [mqtt, cluster]
+    extra_hosts:
+      - cluster-node:${CLUSTER_NODE:-127.0.0.1}
+
+networks:
+  cluster:
+    name: k3d-ztmq
+    external: true

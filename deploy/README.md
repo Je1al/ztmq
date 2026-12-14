@@ -16,6 +16,7 @@ OPA, trust-сервис и identity-сервис. Кластер Kubernetes оп
 | `make test-policy` | Проверяет только политику OPA |
 | `make experiment` | Эксперимент с атаками, около 20 минут |
 | `make bench` | Измеряет цену проверки доступа, около 12 минут |
+| `make bench-k8s` | Сравнивает скорость в Docker Compose и Kubernetes, около 18 минут |
 | `make test-trust` | Проверяет trust-сервис и модель доверия |
 | `make test-identity` | Проверяет identity-сервис |
 | `make test-rotation DURATION=300` | Проверяет ротацию на сжатых сутках |

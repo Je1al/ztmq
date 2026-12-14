@@ -5,6 +5,9 @@
   acl   то же и статические ACL
   ztmq  то же и плагин: спрашивает OPA о каждой операции и сообщает о ней trust-сервису
 
+С параметром --cluster сравнивает Docker Compose и Kubernetes: в обоих меряет брокер без
+проверок и готовую систему. Запуск: make bench-k8s
+
 Пакеты MQTT собираем вручную: библиотека paho сама медленнее брокера, и мы измерили бы её.
 """
 
@@ -19,11 +22,35 @@ import statistics
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from trust_stub import TrustStub
 
 CERTS = Path("/certs")
-BROKERS = {"mtls": "bench-mtls", "acl": "bench-acl", "ztmq": "mosquitto"}
+
+
+class Target(NamedTuple):
+    """Брокер: где он, каким сертификатам доверяет и что должен разрешать."""
+
+    host: str
+    own_only: bool  # устройству доступны только его топики
+    port: int = 8883
+    ca: Path = CERTS / "ca/root_ca.crt"
+    devices: Path = CERTS / "bench"
+
+
+BROKERS = {
+    "mtls": Target("bench-mtls", own_only=False),
+    "acl": Target("bench-acl", own_only=True),
+    "ztmq": Target("mosquitto", own_only=True),
+}
+IN_CLUSTER = {"ca": CERTS / "k8s/ca/root_ca.crt", "devices": CERTS / "k8s/devices"}
+CLUSTER_BROKERS = {
+    "compose-mtls": BROKERS["mtls"],
+    "k8s-mtls": Target("cluster-node", own_only=False, port=8894, **IN_CLUSTER),
+    "compose-ztmq": BROKERS["ztmq"],
+    "k8s-ztmq": Target("cluster-node", own_only=True, port=8893, **IN_CLUSTER),
+}
 PAYLOAD = b'{"ts": 1797050000, "temperature": 21.53, "humidity": 45.2}'
 WINDOW = 20  # столько неподтверждённых сообщений разрешает брокер одному клиенту
 WARMUP = 1.0
@@ -33,13 +60,13 @@ PROCESSES = 4
 class Connection:
     """Устройство: MQTT 5 поверх mTLS, публикации с QoS 1."""
 
-    def __init__(self, host, device_id):
-        own = CERTS / "bench" / device_id
-        tls = ssl.create_default_context(cafile=CERTS / "ca/root_ca.crt")
+    def __init__(self, target, device_id):
+        own = target.devices / device_id
+        tls = ssl.create_default_context(cafile=target.ca)
         tls.load_cert_chain(own / "tls.crt", own / "tls.key")
-        tcp = socket.create_connection((host, 8883), timeout=10)
+        tcp = socket.create_connection((target.host, target.port), timeout=10)
         tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        # Сертификат у всех трёх брокеров один, на имя mosquitto.
+        # Сертификаты у всех брокеров на имя mosquitto.
         self.socket = tls.wrap_socket(tcp, server_hostname="mosquitto")
         self.buffer = b""
         self.packets = self.encode(f"devices/{device_id}/telemetry")
@@ -48,7 +75,7 @@ class Connection:
         body = b"\x00\x04MQTT\x05\x02\x00\x3c\x00" + len(name).to_bytes(2, "big") + name
         self.socket.sendall(b"\x10" + bytes([len(body)]) + body)
         if self.read_packet()[1][1] != 0:
-            raise RuntimeError(f"{host} не принял {device_id}")
+            raise RuntimeError(f"{target.host} не принял {device_id}")
 
     @staticmethod
     def encode(topic):
@@ -127,9 +154,9 @@ def throughput_worker(connections, start, stop):
     return done
 
 
-def worker(host, ids, mode, rate, duration, barrier, results):
+def worker(target, ids, mode, rate, duration, barrier, results):
     try:
-        connections = [Connection(host, device_id) for device_id in ids]
+        connections = [Connection(target, device_id) for device_id in ids]
         barrier.wait(60)
         start = time.perf_counter() + WARMUP
         stop = start + duration
@@ -142,13 +169,13 @@ def worker(host, ids, mode, rate, duration, barrier, results):
         results.put(error)
 
 
-def measure(host, devices, mode, rate=0, duration=5):
+def measure(target, devices, mode, rate=0, duration=5):
     ids = [f"bench-{number:03d}" for number in range(1, devices + 1)]
     groups = [group for n in range(PROCESSES) if (group := ids[n::PROCESSES])]
     barrier = multiprocessing.Barrier(len(groups))
     results = multiprocessing.Queue()
     processes = [
-        multiprocessing.Process(target=worker, args=(host, group, mode, rate, duration, barrier, results))
+        multiprocessing.Process(target=worker, args=(target, group, mode, rate, duration, barrier, results))
         for group in groups
     ]
     for process in processes:
@@ -179,32 +206,34 @@ SCENARIOS = {
 }
 
 
-def check_brokers():
+def check_brokers(brokers):
     """Брокеры должны отличаться именно тем, что мы сравниваем."""
-    expected = {"mtls": (True, True), "acl": (True, False), "ztmq": (True, False)}
-    for name, host in BROKERS.items():
-        connection = Connection(host, "bench-001")
+    for name, target in brokers.items():
+        connection = Connection(target, "bench-001")
         actual = (connection.allowed("devices/bench-001/telemetry"), connection.allowed("devices/bench-002/telemetry"))
-        if actual != expected[name]:
-            raise SystemExit(f"{name}: свой и чужой топик {actual}, ожидалось {expected[name]}")
+        if actual != (True, not target.own_only):
+            raise SystemExit(f"{name}: свой и чужой топик {actual}, ожидалось {(True, not target.own_only)}")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repeats", type=int, default=7)
     parser.add_argument("--duration", type=float, default=5)
+    parser.add_argument("--cluster", action="store_true", help="сравнить Docker Compose и Kubernetes")
     args = parser.parse_args()
+
+    brokers = CLUSTER_BROKERS if args.cluster else BROKERS
 
     # Предельная нагрузка для trust-сервиса выглядит как флуд. Он принимает и оценивает события,
     # но его оценка в OPA не попадает (deploy/bench/compose.yaml), а доверие у всех полное.
     trust = TrustStub({f"bench-{number:03d}": 100 for number in range(1, 51)})
-    check_brokers()
-    runs = {scenario: {name: [] for name in BROKERS} for scenario in SCENARIOS}
+    check_brokers(brokers)
+    runs = {scenario: {name: [] for name in brokers} for scenario in SCENARIOS}
     for repeat in range(args.repeats):
         for scenario, options in SCENARIOS.items():
             # Порядок случайный, чтобы нагрев процессора не достался одному варианту.
-            for name in random.sample(list(BROKERS), len(BROKERS)):
-                runs[scenario][name].append(measure(BROKERS[name], duration=args.duration, **options))
+            for name in random.sample(list(brokers), len(brokers)):
+                runs[scenario][name].append(measure(brokers[name], duration=args.duration, **options))
         print(f"проход {repeat + 1} из {args.repeats}", file=sys.stderr, flush=True)
     trust.stop()
 

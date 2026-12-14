@@ -1,0 +1,77 @@
+# Копия пода системы для замера скорости, настоящий при этом не затрагивается. Запускает
+# run.sh. Отличия: состояние временное, оценка trust-сервиса в OPA не попадает (предельная
+# нагрузка для него выглядит как флуд), а доверие у всех устройств полное.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ztmq
+nameSuffix: -bench
+labels:
+  - pairs:
+      app: broker-bench
+    includeSelectors: true
+resources:
+  - ../system/config
+  - ../system/broker.yaml
+patches:
+  - target: {kind: Service}
+    patch: |-
+      - {op: remove, path: /spec/clusterIP}
+      - op: replace
+        path: /spec/ports
+        value:
+          - {name: ztmq, port: 8883, nodePort: 8893}
+          - {name: mtls, port: 8884, nodePort: 8894}
+  - target: {kind: NetworkPolicy}
+    patch: |-
+      - {op: replace, path: /spec/ingress/0/ports, value: [{port: 8883}, {port: 8884}]}
+  - target: {kind: StatefulSet}
+    patch: |-
+      - {op: remove, path: /spec/volumeClaimTemplates}
+  - target: {kind: StatefulSet}
+    patch: |-
+      apiVersion: apps/v1
+      kind: StatefulSet
+      metadata:
+        name: broker
+      spec:
+        template:
+          spec:
+            volumes:
+              - {name: trust-state, emptyDir: {}}
+              - {name: identity-state, emptyDir: {}}
+              - {name: nowhere, emptyDir: {}}
+            initContainers:
+              - name: trust # принимает и оценивает все события, но OPA по этому адресу нет
+                volumeMounts:
+                  - {name: nowhere, mountPath: /run/opa}
+            containers:
+              - name: full-trust # вместо него доверие в OPA записывает эта программа
+                image: ztmq-emulator:dev
+                args:
+                  - -c
+                  - |
+                    import threading
+                    from trust_stub import TrustStub
+                    TrustStub({f"bench-{number:03d}": 100 for number in range(1, 51)})
+                    threading.Event().wait()
+                securityContext: &limits
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: [ALL]
+                volumeMounts:
+                  - {name: opa-socket, mountPath: /run/opa}
+              - name: mosquitto-mtls # тот же брокер без плагина, для сравнения
+                image: ztmq-broker:dev
+                command:
+                  - sh
+                  - -c
+                  - sed '/^plugin/d; s/^listener 8883/listener 8884/' /etc/ztmq/mosquitto.conf > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
+                securityContext: *limits
+                volumeMounts:
+                  - {name: config, mountPath: /etc/ztmq}
+                  - {name: root-ca, mountPath: /certs/ca}
+                  - {name: broker-cert, mountPath: /certs/broker, readOnly: true}
+                  - {name: mosquitto-tmp, mountPath: /tmp, subPath: mtls}
+                  - {name: mosquitto-tmp, mountPath: /mosquitto/data, subPath: data}
+                  - {name: mosquitto-tmp, mountPath: /mosquitto/log, subPath: log}

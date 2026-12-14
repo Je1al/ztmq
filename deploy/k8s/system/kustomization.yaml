@@ -1,4 +1,4 @@
-# Брокер, OPA, trust- и identity-сервисы. Настройки и политики те же, что в Docker Compose.
+# Брокер, OPA, trust- и identity-сервисы.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: ztmq
@@ -7,16 +7,4 @@ resources:
   - ../defaults
   - to-step-ca.yaml
   - broker.yaml
-configMapGenerator:
-  - name: policies
-    files:
-      - ../../../policies/authz.rego
-      - ../../../policies/system_authz.rego
-  - name: broker
-    files:
-      - ../../broker/mosquitto.conf
-      - ../../broker/run.sh
-  - name: rotator
-    files:
-      - rotate.sh
-      - ../pki/make-request.sh
+  - config

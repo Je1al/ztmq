@@ -4,7 +4,15 @@ import json
 import statistics
 import sys
 
-NAMES = {"mtls": "Только mTLS", "acl": "mTLS + статические ACL", "ztmq": "ZTMQ: плагин, OPA, доверие, реестр"}
+NAMES = {
+    "mtls": "Только mTLS",
+    "acl": "mTLS + статические ACL",
+    "ztmq": "ZTMQ: плагин, OPA, доверие, реестр",
+    "compose-mtls": "Docker Compose, только mTLS",
+    "k8s-mtls": "Kubernetes, только mTLS",
+    "compose-ztmq": "Docker Compose, ZTMQ",
+    "k8s-ztmq": "Kubernetes, ZTMQ",
+}
 
 
 def number(value, digits):
@@ -26,11 +34,35 @@ def table(header, rows):
     print()
 
 
+def difference(runs):
+    """Сравнивает Kubernetes с Compose внутри каждого прохода: так нагрев процессора и батарея
+    влияют на обоих одинаково."""
+    print("## Насколько Kubernetes медленнее, попарно внутри каждого прохода\n")
+    rows = []
+    for scenario, metric, title in (
+        ("latency_1", "p50_ms", "Задержка, одно устройство, p50"),
+        ("load_50x10", "p50_ms", "Задержка, 50 устройств по 10 сообщений/с, p50"),
+        ("throughput_1", "per_second", "Предел, 1 устройство"),
+        ("throughput_10", "per_second", "Предел, 10 устройств"),
+        ("throughput_50", "per_second", "Предел, 50 устройств"),
+    ):
+        row = [title]
+        for kind in ("mtls", "ztmq"):
+            pairs = zip(runs[scenario][f"compose-{kind}"], runs[scenario][f"k8s-{kind}"])
+            change = [100 * (k8s[metric] / compose[metric] - 1) for compose, k8s in pairs]
+            slower = sum((value > 0) == (metric == "p50_ms") for value in change)
+            row.append(f"{statistics.median(change):+.0f}%, медленнее в {slower} из {len(change)}".replace("-", "−"))
+        rows.append(row)
+    table(["", "Только mTLS", "ZTMQ"], rows)
+
+
 def main():
     data = json.load(sys.stdin)
     runs = data["runs"]
-    print("# Цена проверки доступа на каждой операции\n")
-    print("Создано командой `make bench`, вручную не править. Выводы: [README.md](README.md).\n")
+    cluster = "k8s-ztmq" in runs["latency_1"]
+    title = "Docker Compose и Kubernetes: сравнение скорости" if cluster else "Цена проверки доступа на каждой операции"
+    print(f"# {title}\n")
+    print(f"Создано командой `make {'bench-k8s' if cluster else 'bench'}`, вручную не править. Выводы: [README.md](README.md).\n")
     print(
         f"Дата: {data['date']}. Процессор: {data['machine']}, ядер доступно: {data['cpus']}. "
         f"Проходов: {data['repeats']}, каждый замер {data['duration_s']:g} с после прогрева. "
@@ -55,6 +87,8 @@ def main():
             for n in runs["latency_1"]
         ],
     )
+    if cluster:
+        difference(runs)
 
 
 if __name__ == "__main__":

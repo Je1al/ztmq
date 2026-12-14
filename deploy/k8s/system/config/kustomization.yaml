@@ -1,0 +1,16 @@
+# Политики и настройки пода системы, те же, что в Docker Compose. Ими же пользуется ../../bench
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: policies
+    files:
+      - ../../../../policies/authz.rego
+      - ../../../../policies/system_authz.rego
+  - name: broker
+    files:
+      - ../../../broker/mosquitto.conf
+      - ../../../broker/run.sh
+  - name: rotator
+    files:
+      - ../rotate.sh
+      - ../../pki/make-request.sh
