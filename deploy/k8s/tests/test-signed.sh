@@ -5,6 +5,11 @@ set -uo pipefail
 cd "$(dirname "$0")"
 source lib.sh
 
+if [ "$(k get namespace ztmq -o jsonpath='{.metadata.labels.ztmq/images}')" != signed ]; then
+  echo "Кластер запущен в обычном режиме. Сначала: make k8s-up IMAGES=signed" >&2
+  exit 1
+fi
+
 # Пространство ztmq-check здесь с меткой, которая включает проверку. Рабочую систему не трогаем.
 cleanup() {
   k -n kyverno scale deployment kyverno-admission-controller --replicas=1 > /dev/null 2>&1

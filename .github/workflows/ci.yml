@@ -139,3 +139,27 @@ jobs:
             # Тег main всегда указывает на последний подписанный образ.
             docker buildx imagetools create --tag "${ref%@*}:main" "$ref"
           done
+
+  # Новый кластер запускается только из того, что подписано шагом выше, и пробует обойти запрет.
+  signed:
+    name: Только подписанные образы
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Установить k3d
+        run: |
+          curl -fsSLo /tmp/k3d https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
+          echo "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  /tmp/k3d" | sha256sum --check
+          sudo install /tmp/k3d /usr/local/bin/k3d
+      - run: make k8s-up IMAGES=signed
+      - run: make test-signed
+      - name: Логи при ошибке
+        if: failure()
+        run: |
+          kubectl get pods --all-namespaces --output wide
+          kubectl get events --all-namespaces --sort-by .lastTimestamp | tail -50
+          kubectl --namespace kyverno logs deployment/kyverno-admission-controller --tail 80
