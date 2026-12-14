@@ -1,0 +1,43 @@
+# Второй рубеж. При остановке Kyverno убирает свои проверки, и без этого правила кластер молча
+# запускал бы любые образы. Это правило выполняет сам API кластера: если проверка подписей
+# не зарегистрирована, поды в наших пространствах не создаются.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: images-always-checked
+spec:
+  failurePolicy: Fail
+  paramKind:
+    apiVersion: admissionregistration.k8s.io/v1
+    kind: ValidatingWebhookConfiguration
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: images
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([])).map(c, c.image)
+        + object.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+  validations:
+    - message: проверка подписей образов не работает
+      expression: params.webhooks.exists(w, w.name.endsWith('-signed-images') && w.failurePolicy == 'Fail')
+    - message: образ должен быть указан с контрольной суммой, тег могут передвинуть
+      expression: variables.images.all(image, image.matches('@sha256:[0-9a-f]{64}$'))
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: images-always-checked
+spec:
+  policyName: images-always-checked
+  validationActions: [Deny]
+  paramRef:
+    name: kyverno-resource-validating-webhook-cfg
+    parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        ztmq/images: signed

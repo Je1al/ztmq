@@ -1,0 +1,11 @@
+# Вся система, но запускаются только подписанные образы: make k8s-up IMAGES=signed
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../pki
+  - ../system
+  - ../devices
+patches:
+  - target: {kind: Namespace}
+    patch: |-
+      - {op: add, path: /metadata/labels/ztmq~1images, value: signed}

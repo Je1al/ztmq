@@ -1,0 +1,59 @@
+# Под создаётся, только если каждый его образ:
+#   наш, и его подписал CI этого репозитория из ветки main. CI подписывает после всех проверок;
+#   step-ca, и его подписали авторы;
+#   или OPA с точной контрольной суммой: подписи у неё нет.
+# Обновление OPA меняется сразу здесь и в ../../system/broker.yaml.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: signed-images
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail # Kyverno не ответил - под не создаётся
+  webhookConfiguration:
+    timeoutSeconds: 30
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        ztmq/images: signed
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        # UPDATE и ephemeralcontainers: образ можно подменить и у работающего пода.
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  matchImageReferences:
+    - glob: '*'
+  validationConfigurations:
+    mutateDigest: true # тег заменяется контрольной суммой: запустится ровно то, что проверено
+    verifyDigest: true
+    required: false # у OPA подписи нет, а для остальных её требует выражение ниже
+  attestors:
+    # Автор подписи задан точной строкой. Способ subjectExpression в Kyverno 1.20 не проверяется
+    # и пропускает чужую подпись: https://github.com/kyverno/kyverno/issues/18759
+    - name: ztmq
+      cosign:
+        keyless:
+          identities:
+            - subject: https://github.com/Je1al/ztmq/.github/workflows/ci.yml@refs/heads/main
+              issuer: https://token.actions.githubusercontent.com
+        ctlog:
+          url: https://rekor.sigstore.dev
+    - name: smallstep
+      cosign:
+        keyless:
+          identities:
+            - subject: https://github.com/smallstep/workflows/.github/workflows/docker-buildx-push.yml@refs/heads/main
+              issuer: https://token.actions.githubusercontent.com
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - message: образ не подписан тем, кому мы доверяем
+      expression: >-
+        (images.containers + images.initContainers + images.ephemeralContainers).all(image,
+          image.startsWith('ghcr.io/je1al/ztmq/') ? verifyImageSignatures(image, [attestors.ztmq]) > 0 :
+          image.matches('^(docker[.]io/)?smallstep/step-ca[:@]') ? verifyImageSignatures(image, [attestors.smallstep]) > 0 :
+          image.matches('^(docker[.]io/)?openpolicyagent/opa:1[.]23[.]2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3$'))

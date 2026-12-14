@@ -9,6 +9,12 @@ cd "$(dirname "$0")"
 
 source lib.sh
 
+# Проверкам нужны обычные образы, а в этом режиме кластер их не запустит.
+if [ "$(k get namespace ztmq -o jsonpath='{.metadata.labels.ztmq/images}')" = signed ]; then
+  echo "Кластер запускает только подписанные образы. Сначала: make k8s-up" >&2
+  exit 1
+fi
+
 cleanup() {
   k delete namespace $free --ignore-not-found --wait=false >/dev/null 2>&1
   for space in $spaces; do k -n "$space" delete pod probe early --ignore-not-found --wait=false >/dev/null 2>&1; done

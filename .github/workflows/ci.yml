@@ -39,10 +39,49 @@ jobs:
         if: failure()
         run: docker compose -f deploy/compose.yaml logs --no-color
 
-  kubernetes:
-    name: Система в Kubernetes
+  # Образы для Intel и ARM. Отправляются в реестр без подписи: в кластере, где проверяются
+  # подписи, такие не запустятся. Из pull request и других веток ничего не публикуется.
+  images:
+    name: Собрать образы
+    if: github.repository == 'Je1al/ztmq' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      refs: ${{ steps.publish.outputs.refs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Подготовить сборку для двух архитектур
+        run: |
+          docker run --rm --privileged tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
+          docker buildx create --use --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - name: Собрать и отправить
+        id: publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+          refs=$(bash deploy/images/publish.sh ghcr.io/je1al/ztmq "$GITHUB_SHA")
+          echo "refs=$refs" >> "$GITHUB_OUTPUT"
+          jq . <<< "$refs"
+
+  kubernetes:
+    name: Система в Kubernetes
+    # Из main проверяем те самые образы, которые потом подпишем, из других веток собираем из кода.
+    needs: images
+    if: ${{ !cancelled() && needs.images.result != 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: read
+    env:
+      PREBUILT: ${{ needs.images.outputs.refs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +91,11 @@ jobs:
           curl -fsSLo /tmp/k3d https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
           echo "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  /tmp/k3d" | sha256sum --check
           sudo install /tmp/k3d /usr/local/bin/k3d
+      - name: Войти в реестр образов
+        if: env.PREBUILT != ''
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
       - run: make k8s-up
       - run: make test-k8s
       - name: Логи при ошибке
@@ -61,3 +105,37 @@ jobs:
           kubectl get events --all-namespaces --sort-by .lastTimestamp | tail -50
           kubectl --namespace ztmq-pki logs step-ca-0 --all-containers --tail 50
           kubectl --namespace ztmq logs broker-0 --all-containers --prefix --tail 50
+
+  # Подпись значит «этот образ собран из main и прошёл все проверки». Ключа нет: Sigstore выдаёт
+  # сертификат на несколько минут именно этому заданию, а запись о подписи остаётся в открытом
+  # журнале.
+  sign:
+    name: Подписать образы
+    needs: [policy, integration, images, kubernetes]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # удостоверение задания для Sigstore, есть только здесь
+    env:
+      REFS: ${{ needs.images.outputs.refs }}
+    steps:
+      - name: Установить cosign
+        run: |
+          curl -fsSLo /tmp/cosign https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64
+          echo "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6  /tmp/cosign" | sha256sum --check
+          sudo install /tmp/cosign /usr/local/bin/cosign
+      - name: Подписать и проверить подпись
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+          for ref in $(jq -r '.[]' <<< "$REFS"); do
+            cosign sign --yes "$ref"
+            cosign verify "$ref" \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            # Тег main всегда указывает на последний подписанный образ.
+            docker buildx imagetools create --tag "${ref%@*}:main" "$ref"
+          done

@@ -55,6 +55,8 @@ coverage.out
 # --- Kubernetes: скачивает make k8s-up, сумма проверяется ---
 /deploy/k8s/network/calico-*.yaml
 /deploy/k8s/network/*.part
+/deploy/k8s/signed/kyverno/kyverno-*.yaml
+/deploy/k8s/signed/kyverno/*.part
 
 # --- ОС и редакторы ---
 .DS_Store

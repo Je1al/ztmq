@@ -52,7 +52,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s bench-k8s ca emulator watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s ca emulator watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -234,7 +234,20 @@ $(CALICO):
 	echo "$(CALICO_SUM)  $@.part" | shasum -a 256 -c
 	mv $@.part $@
 
-k8s-up: $(CALICO) ## Создать или запустить кластер Kubernetes и применить в нём наши правила
+# Образы: local - собрать из кода, signed - запускать только подписанные нашим CI
+IMAGES ?= local
+ifeq ($(filter $(IMAGES),local signed),)
+$(error IMAGES: нужно local или signed, а не "$(IMAGES)")
+endif
+KYVERNO := deploy/k8s/signed/kyverno/kyverno-v1.20.0.yaml
+KYVERNO_SUM := a93cbe980ce77142f6a5b2c0fdee72a2aaa7b1d0434116d2adbed1909dc9483e
+
+$(KYVERNO):
+	curl -fsSL -o $@.part https://github.com/kyverno/kyverno/releases/download/v1.20.0/install.yaml
+	echo "$(KYVERNO_SUM)  $@.part" | shasum -a 256 -c
+	mv $@.part $@
+
+k8s-up: $(CALICO) $(if $(filter signed,$(IMAGES)),$(KYVERNO)) ## Создать или запустить кластер Kubernetes со всей системой
 	@command -v k3d > /dev/null || { echo "Нужен k3d: brew install k3d" >&2; exit 1; }
 	@if k3d cluster get ztmq > /dev/null 2>&1; then k3d cluster start ztmq; \
 	  else k3d cluster create --config deploy/k8s/cluster.yaml; fi
@@ -244,7 +257,8 @@ k8s-up: $(CALICO) ## Создать или запустить кластер Kub
 	$(K8S) -n kube-system rollout status daemonset/calico-node --timeout=900s
 	$(K8S) -n kube-system wait --for=condition=Available deployment/coredns --timeout=180s
 	$(K8S) wait --for=condition=Ready node --all --timeout=120s
-	@bash deploy/k8s/deploy.sh
+	@if [ $(IMAGES) = signed ]; then bash deploy/k8s/signed/install.sh && SIGNED=1 bash deploy/k8s/deploy.sh deploy/k8s/signed; \
+	  else bash deploy/k8s/deploy.sh; fi
 	@bash deploy/k8s/pki/bootstrap.sh
 	$(K8S) -n ztmq-pki rollout status statefulset/step-ca --timeout=600s
 	$(K8S) -n ztmq rollout status statefulset/broker --timeout=600s
@@ -273,3 +287,7 @@ test-k8s: ## Проверить кластер: запреты, CA и всю с�
 	@bash deploy/k8s/tests/test-cluster.sh
 	@bash deploy/k8s/tests/test-pki.sh
 	@bash deploy/k8s/tests/test-system.sh
+
+# Кластер должен быть запущен как make k8s-up IMAGES=signed
+test-signed: ## Проверить, что запускаются только подписанные образы
+	@bash deploy/k8s/tests/test-signed.sh

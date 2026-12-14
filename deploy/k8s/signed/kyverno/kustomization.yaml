@@ -1,0 +1,35 @@
+# Kyverno проверяет подписи образов, прежде чем кластер создаст под. Из четырёх его частей нужна
+# одна, остальные (отчёты, фоновые проверки, уборка) удалены. Файл kyverno-*.yaml скачивает
+# make k8s-up IMAGES=signed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - kyverno-v1.20.0.yaml
+  - network.yaml
+images: # версия та же, но закреплена по дайджесту: тег могут передвинуть
+  - name: reg.kyverno.io/kyverno/kyverno
+    digest: sha256:9de49c5416ea536f00a205527197ac048abdf32c5a75d633cd9afff8928f359d
+  - name: reg.kyverno.io/kyverno/kyvernopre
+    digest: sha256:339067e083430e0c97007541bef9cfdbac89bee13f7228772c77ae8aead14b8b
+patches:
+  - target: {kind: Deployment, name: kyverno-(background|cleanup|reports)-controller}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: any}
+      $patch: delete
+  - target: {kind: Namespace, name: kyverno}
+    patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: kyverno
+        labels:
+          pod-security.kubernetes.io/enforce: restricted
+          pod-security.kubernetes.io/enforce-version: v1.35
+  - target: {kind: Deployment, name: kyverno-admission-controller}
+    patch: |-
+      # Отчёты собирать некому. Результат проверки помним сутки: если реестр образов в это время
+      # недоступен, под всё равно можно создать заново.
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --admissionReports=false}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --imageVerifyCacheTTLDuration=24h}

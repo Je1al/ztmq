@@ -1,0 +1,6 @@
+# Что разрешено запускать в наших пространствах имён. Применяется после Kyverno.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - signed-images.yaml
+  - always-checked.yaml
