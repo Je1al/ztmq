@@ -1,0 +1,127 @@
+#!/bin/bash
+# Проверяет систему в кластере. Устройства подключаются снаружи, как настоящие.
+# Запуск: make test-k8s
+set -uo pipefail
+cd "$(dirname "$0")"
+source lib.sh
+
+certs=../../certs/k8s/devices
+enrolled="sys-good sys-scan sys-revoked sys-stolen sys-renew sys-outage"
+stranger=sys-unknown # сертификат от нашего CA, но в реестр не внесён
+tmp=$(mktemp -d)
+cleanup() {
+  docker rm -f ztmq-sys-open ztmq-sys-outage >/dev/null 2>&1
+  k -n ztmq-devices delete pod probe --ignore-not-found --wait=false >/dev/null 2>&1
+}
+trap 'k -n ztmq-pki scale statefulset step-ca --replicas=1 > /dev/null 2>&1; cleanup; rm -rf "$tmp"; for id in $enrolled $stranger; do rm -rf "${certs:?}/$id"; done' EXIT
+cleanup
+
+probe() { bash ../emulator.sh cluster_probe.py "$@"; }
+inside() { k -n ztmq exec broker-0 -c "$1" -- "${@:2}"; } # inside <контейнер> <команда>...
+trust() { inside trust /trust-service "$@"; }
+identity() { k -n ztmq exec -i broker-0 -c identity -- /identity-service "$@"; }
+score() { trust status | awk -v id="$1" '$1 == id {print $2}'; }
+ready() { k -n ztmq wait --for=condition=Ready pod/broker-0 --timeout=120s; }
+
+for id in $enrolled $stranger; do bash ../pki/issue-cert.sh --force device "$id" > /dev/null || exit 1; done
+for id in $enrolled; do cat "$certs/$id/tls.crt"; done | identity enroll --restore > /dev/null || exit 1
+# shellcheck disable=SC2086 # имена разделены пробелами
+trust reset $enrolled > /dev/null
+
+echo "Под системы"
+check "все пять контейнеров работают" answer 5 eval \
+  'k -n ztmq get pod broker-0 -o json | jq "[.status.containerStatuses[], .status.initContainerStatuses[] | select(.ready)] | length"'
+listening() { # порты, которые слушает под
+  inside mosquitto cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {split($2, a, ":"); print a[2]}' | sort -u |
+    while read -r port; do echo $((16#$port)); done | sort -n | xargs
+}
+check "под слушает только MQTT и обновление сертификатов" answer "8444 8883" listening
+hidden() { inside "$1" sh -c 'for path; do [ ! -e "$path" ] || { echo "виден $path"; exit 1; }; done' - "${@:2}"; }
+check "контроль: свой ключ брокер видит" inside mosquitto test -r /certs/broker/tls.key
+check "чужие ключи, реестр и выпуск сертификатов брокеру не видны" \
+  hidden mosquitto /certs/identity /issuer /run/renewal /run/identity /var/lib/identity /var/lib/trust
+check "ключ для обновления устройств не виден rotator" hidden rotator /run/renewal /run/identity /run/opa
+in_memory() { inside rotator sh -c 'for dir in broker identity; do grep -q "^tmpfs /certs/$dir " /proc/mounts || exit 1; done'; }
+check "ключи серверов только в памяти" in_memory
+check "сертификаты серверов выпущены по одному разу" answer 2 eval \
+  'k -n ztmq logs broker-0 -c rotator | grep -c "выпущен сертификат"'
+
+echo "Сеть"
+out() { inside mosquitto sh -c "nc -w 2 $1 $2 < /dev/null > /dev/null 2>&1 && echo open || echo closed"; }
+check "контроль: система подключается к CA" answer open out 10.43.0.90 9000
+check "система не может выйти в интернет" answer closed out 1.1.1.1 443
+check "система не может управлять кластером" answer closed out "$(k get service kubernetes -o jsonpath='{.spec.clusterIP}')" 443
+k -n ztmq-devices apply -f probe.yaml > /dev/null
+k -n ztmq-devices wait --for=condition=Ready pod/probe --timeout=90s > /dev/null
+check "эмулятор в кластере видит MQTT" answer open tcp ztmq-devices 10.43.0.91 8883
+check "и обновление сертификатов" answer open tcp ztmq-devices 10.43.0.91 8444
+check "но не CA" answer closed tcp ztmq-devices 10.43.0.90 9000
+
+echo "Устройства снаружи"
+check "без сертификата и с самодельным сертификатом не пускает" probe strangers sys-good
+check "исправное устройство работает" probe telemetry sys-good allowed
+check "сертификат от нашего CA, которого нет в реестре, прав не даёт" probe telemetry $stranger refused
+check "устройство обновляет сертификат само" probe renew sys-renew
+DOCKER_ARGS="-d --name ztmq-sys-open" probe open sys-revoked > /dev/null
+opened() { for _ in $(seq 40); do [ "$(docker logs ztmq-sys-open 2>/dev/null | xargs)" = "$1" ] && return; sleep 0.25; done; docker logs ztmq-sys-open; return 1; }
+check "устройство, которое сейчас отзовём, работает" opened "allowed"
+identity revoke sys-revoked "проверка" > /dev/null
+check "отзыв действует при открытом соединении" opened "allowed refused"
+check "вор и хозяин обновили один сертификат: отозваны оба" probe steal sys-stolen
+address=$(docker network inspect k3d-ztmq --format '{{(index .IPAM.Config 0).Subnet}}' | cut -d. -f1-2)
+check "в реестре настоящий адрес вора, а не узла" eval \
+  'identity status | grep "^sys-stolen .*кража ключа.* с адреса $address\..* с адреса $address\."'
+check "разведчик отправлен в карантин" probe scan sys-scan
+check "и больше ничего не может" probe telemetry sys-scan refused
+
+echo "Аварии"
+# Датчик работает всё это время. Пауза между его подключениями не меньше 5 секунд.
+outage() { # outage <название> <команда, которая ломает>...
+  local name=$1 started
+  shift
+  docker rm -f ztmq-sys-outage > /dev/null 2>&1
+  trust reset sys-outage > /dev/null
+  DOCKER_ARGS="-d --name ztmq-sys-outage" probe outage sys-outage 25 > /dev/null
+  until docker logs ztmq-sys-outage 2>&1 | grep -q started; do sleep 0.2; done
+  sleep 3
+  started=$(date +%s)
+  "$@" > /dev/null 2>&1
+  sleep 1
+  until ready > /dev/null 2>&1; do sleep 0.5; done
+  local back=$(($(date +%s) - started)) code result
+  code=$(docker wait ztmq-sys-outage)
+  result=$(docker logs ztmq-sys-outage 2>/dev/null)
+  jq -e '.taken > 50' <<< "$result" > /dev/null || { echo "        нет результата: $result"; return 1; }
+  echo "        $name: под готов через $back с, перерыв у датчика $(jq .longest_gap_s <<< "$result") с," \
+    "снято $(jq .taken <<< "$result"), не доставлено $(jq '.taken - .confirmed' <<< "$result")," \
+    "оператор пропустил $(jq .missed_by_operator <<< "$result")"
+  return "$code"
+}
+measured() { # как check, но печатает и результат измерения
+  local name=$1 out
+  if out=$(outage "$@"); then echo "  ok    $name: ни одно показание не потеряно"; else echo "  FAIL  $name"; failed=1; fi
+  echo "$out"
+}
+kill_container() { # kill_container <контейнер>: аварийная остановка, как при ошибке в программе
+  docker exec $node sh -c "kill -9 \$(crictl inspect -o go-template --template '{{.info.pid}}' \$(crictl ps -q --name ^$1\$ --label io.kubernetes.pod.name=broker-0))"
+}
+restarts() { k -n ztmq get pod broker-0 -o json | jq '[.status.containerStatuses[], .status.initContainerStatuses[] | .restartCount] | add'; }
+before=$(score sys-scan)
+measured "контроль, без аварии" true
+measured "брокер аварийно завершился" kill_container mosquitto
+measured "OPA аварийно завершилась" kill_container opa
+measured "под удалён" k -n ztmq delete pod broker-0 --now
+# Под запускается, а CA ещё нет: так бывает при запуске всего кластера.
+without_ca() {
+  k -n ztmq-pki scale statefulset step-ca --replicas=0 && k -n ztmq-pki wait --for=delete pod/step-ca-0 --timeout=60s &&
+    k -n ztmq delete pod broker-0 --now && sleep 12 &&
+    { ! k -n ztmq wait --for=condition=Ready pod/broker-0 --timeout=1s; } &&
+    k -n ztmq-pki scale statefulset step-ca --replicas=1 && ready && answer 0 restarts
+}
+check "без CA брокер ждёт, а не падает, и запускается, когда CA вернулся" without_ca
+check "карантин пережил удаление пода: доверие $before" answer "$before" score sys-scan
+check "устройство в карантине по-прежнему ничего не может" probe telemetry sys-scan refused
+check "отзыв пережил удаление пода" probe telemetry sys-revoked refused
+check "исправное устройство работает" probe telemetry sys-good allowed
+
+finish

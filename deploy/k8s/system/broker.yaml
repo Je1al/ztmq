@@ -1,0 +1,254 @@
+# Вся система в одном поде: брокер, OPA и наши сервисы общаются через Unix-сокеты, а те работают
+# только в пределах одной машины. Каждый контейнер видит лишь свои ключи и нужные ему сокеты.
+#
+# Экземпляр всегда один: Mosquitto не умеет работать кластером, а доверие и реестр хранятся
+# в файлах. После сбоя Kubernetes создаёт под заново.
+apiVersion: v1
+kind: Service
+metadata:
+  name: broker
+spec:
+  type: NodePort # вход для устройств снаружи кластера, в облаке это будет LoadBalancer
+  externalTrafficPolicy: Local # сохраняет адрес клиента: он нужен в журнале и при краже ключа
+  clusterIP: 10.43.0.91 # постоянный, чтобы эмуляторам в кластере не нужен был DNS
+  selector:
+    app: broker
+  ports:
+    - {name: mqtt, port: 8883, nodePort: 8883}
+    - {name: renewal, port: 8444, nodePort: 8444}
+---
+# Эти два порта открыты всем: устройства приходят откуда угодно, и пускает их mTLS, а не адрес.
+# Остальное закрыто. Исходящее соединение разрешено одно, к CA: to-step-ca.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: broker
+spec:
+  podSelector:
+    matchLabels:
+      app: broker
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 8883
+        - port: 8444
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: broker
+spec:
+  serviceName: broker
+  replicas: 1
+  selector:
+    matchLabels:
+      app: broker
+  template:
+    metadata:
+      labels:
+        app: broker
+        ztmq/needs-ca: "true"
+    spec:
+      terminationGracePeriodSeconds: 10
+      enableServiceLinks: false
+      hostAliases:
+        - ip: 10.43.0.90 # ../pki/step-ca.yaml
+          hostnames: [step-ca]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # Вспомогательные контейнеры с restartPolicy: Always работают всё время, но запускаются
+      # по очереди: следующий ждёт, пока предыдущий пройдёт startupProbe. Брокер идёт последним
+      # и начинает принимать устройства, когда готово всё, что принимает решения.
+      initContainers:
+        - name: rotator
+          image: smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+          restartPolicy: Always
+          command: [bash, /scripts/rotate.sh]
+          securityContext: &limits
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            exec:
+              command: [test, -f, /certs/broker/tls.crt, -a, -f, /certs/identity/tls.crt]
+            periodSeconds: 1
+            failureThreshold: 600 # CA может ещё запускаться
+          livenessProbe:
+            # Обновление начинается после 66% срока. Если сертификат прожил 75%, два часа
+            # попыток уже не удались. Перезапуски контейнера видны администратору.
+            exec:
+              command:
+                - sh
+                - -c
+                - for s in broker identity; do step certificate needs-renewal /certs/$s/tls.crt --expires-in 75%; [ $? -eq 1 ] || exit 1; done
+            periodSeconds: 60
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: scripts, mountPath: /scripts}
+            - {name: root-ca, mountPath: /certs/ca}
+            - {name: server-issuer, mountPath: /issuer}
+            - {name: broker-cert, mountPath: /certs/broker}
+            - {name: identity-cert, mountPath: /certs/identity}
+            - {name: rotator-tmp, mountPath: /tmp}
+            - {name: rotator-tmp, mountPath: /home/step}
+        - name: opa
+          image: openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3
+          restartPolicy: Always
+          args:
+            - run
+            - --server
+            - --addr=unix:///run/opa/opa.sock
+            - --log-level=error
+            - --skip-version-check
+            - --authorization=basic
+            - --ignore=.* # служебные папки, которые Kubernetes создаёт рядом с файлами политик
+            - /policies
+          securityContext: *limits
+          startupProbe: &opa-health
+            exec:
+              command:
+                - /opa
+                - eval
+                - --fail
+                - http.send({"method":"get","url":"unix://localhost/health?socket=%2Frun%2Fopa%2Fopa.sock"}).status_code == 200
+            periodSeconds: 1
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            <<: *opa-health
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: policies, mountPath: /policies}
+            - {name: opa-socket, mountPath: /run/opa}
+        - name: trust
+          image: ztmq-trust:dev
+          restartPolicy: Always
+          securityContext: *limits
+          startupProbe: &trust-health
+            exec:
+              command: [/trust-service, health]
+            periodSeconds: 1
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            <<: *trust-health
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 20m, memory: 16Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: opa-socket, mountPath: /run/opa}
+            - {name: trust-socket, mountPath: /run/trust}
+            - {name: trust-state, mountPath: /var/lib/trust}
+        - name: identity
+          image: ztmq-identity:dev
+          restartPolicy: Always
+          securityContext: *limits
+          startupProbe: &identity-health
+            exec:
+              command: [/identity-service, health]
+            periodSeconds: 1
+            timeoutSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            <<: *identity-health
+            periodSeconds: 10
+            failureThreshold: 3
+          ports:
+            - containerPort: 8444
+          resources:
+            requests: {cpu: 20m, memory: 16Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: opa-socket, mountPath: /run/opa}
+            - {name: identity-socket, mountPath: /run/identity}
+            - {name: identity-state, mountPath: /var/lib/identity}
+            - {name: renewal-key, mountPath: /run/renewal}
+            - {name: root-ca, mountPath: /certs/ca}
+            - {name: identity-cert, mountPath: /certs/identity, readOnly: true}
+      containers:
+        - name: mosquitto
+          image: ztmq-broker:dev
+          command: [/bin/sh, /etc/ztmq/run.sh]
+          securityContext: *limits
+          ports:
+            - containerPort: 8883
+          startupProbe: &listening
+            # 22B3 это 8883, 0A это LISTEN. Обычная проверка порта засоряла бы лог
+            # оборванными TLS-соединениями.
+            exec:
+              command: [sh, -c, "cat /proc/net/tcp /proc/net/tcp6 | grep -q ':22B3 .* 0A '"]
+            periodSeconds: 1
+            failureThreshold: 60
+          readinessProbe:
+            <<: *listening
+            periodSeconds: 5
+            failureThreshold: 1
+          livenessProbe:
+            <<: *listening
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 50m, memory: 16Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/ztmq}
+            - {name: root-ca, mountPath: /certs/ca}
+            - {name: broker-cert, mountPath: /certs/broker, readOnly: true}
+            - {name: opa-socket, mountPath: /run/opa}
+            - {name: trust-socket, mountPath: /run/trust}
+            - {name: mosquitto-tmp, mountPath: /mosquitto/data, subPath: data}
+            - {name: mosquitto-tmp, mountPath: /mosquitto/log, subPath: log}
+      volumes:
+        - name: policies
+          configMap: {name: policies}
+        - name: config
+          configMap: {name: broker}
+        - name: scripts
+          configMap: {name: rotator}
+        - name: root-ca # три следующих создаёт ../pki/bootstrap.sh
+          configMap: {name: root-ca}
+        - name: server-issuer
+          secret: {secretName: server-issuer, defaultMode: 0440}
+        - name: renewal-key
+          secret: {secretName: renewal-key, defaultMode: 0440}
+        # Память, а не диск: ключи исчезают вместе с подом.
+        - name: broker-cert
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: identity-cert
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: rotator-tmp
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: opa-socket
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: trust-socket
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: identity-socket
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: mosquitto-tmp
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+  volumeClaimTemplates:
+    # Доверие и карантин, реестр и отзывы: должны пережить удаление пода.
+    - metadata:
+        name: trust-state
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 100Mi}}
+    - metadata:
+        name: identity-state
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 100Mi}}

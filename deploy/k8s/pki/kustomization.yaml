@@ -5,8 +5,12 @@ namespace: ztmq-pki
 resources:
   - namespace.yaml
   - ../defaults
-  - ../../pki # шаблоны сертификатов
   - step-ca.yaml
 configMapGenerator:
   - name: step-ca
     files: [ca.json]
+  - name: ca-templates # те же, что в Docker Compose
+    files:
+      - ../../pki/templates/device.tpl
+      - ../../pki/templates/operator.tpl
+      - ../../pki/templates/service.tpl

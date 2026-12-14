@@ -5,3 +5,4 @@ namespace: ztmq-devices
 resources:
   - namespace.yaml
   - ../defaults
+  - to-broker.yaml

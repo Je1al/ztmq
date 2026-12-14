@@ -51,6 +51,7 @@ make command ID=device-001 CMD='{"led": "on"}'
 | [experiment.py](experiment.py) | Эксперимент с атаками |
 | [rotation_experiment.py](rotation_experiment.py) | Эксперимент со сбоями и кражей ключа |
 | [bench.py](bench.py) | Замеры скорости |
+| [cluster_probe.py](cluster_probe.py) | Проверки системы в Kubernetes |
 
 ## Топики
 

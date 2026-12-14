@@ -1,4 +1,6 @@
-# Всё, что работает в кластере: kubectl apply -k deploy/k8s
+# Всё, что работает в кластере. Применяет make k8s-up.
+# Политики и настройки берутся из соседних папок, поэтому собирать нужно так:
+#   kubectl kustomize --load-restrictor LoadRestrictionsNone deploy/k8s
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

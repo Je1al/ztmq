@@ -1,8 +1,29 @@
 # Основные команды проекта. Список: make help
 COMPOSE := docker compose -f deploy/compose.yaml
 COMPOSE_BENCH := $(COMPOSE) -f deploy/bench/compose.yaml
+# Контекст указан явно: команды не должны случайно попасть в другой кластер.
+K8S := kubectl --context k3d-ztmq
+
+# Где выполнять команды для устройств и оператора: в Docker Compose или в кластере,
+# например make emulator IN=k8s
+IN ?= compose
+ifeq ($(IN),compose)
+TRUST := $(COMPOSE) exec -T trust /trust-service
+IDENTITY := $(COMPOSE) exec -T identity /identity-service
+CLIENT := $(COMPOSE) run --rm --build emulator
+ISSUE := $(COMPOSE) run --rm issuer
+CERTS := deploy/certs
+else ifeq ($(IN),k8s)
+TRUST := $(K8S) -n ztmq exec broker-0 -c trust -- /trust-service
+IDENTITY := $(K8S) -n ztmq exec -i broker-0 -c identity -- /identity-service
+CLIENT := DOCKER_ARGS="--rm -i" bash deploy/k8s/emulator.sh
+ISSUE := bash deploy/k8s/pki/issue-cert.sh
+CERTS := deploy/certs/k8s
+else
+$(error IN: нужно compose или k8s, а не "$(IN)")
+endif
 # Вносит в реестр сертификаты из стандартного ввода. Без этого они не действуют.
-ENROLL := $(COMPOSE) exec -T identity /identity-service enroll
+ENROLL := $(IDENTITY) enroll
 # Устройства, для которых выпускаем сертификаты: make certs DEVICES="device-001 sensor-7"
 DEVICES ?= device-001 device-002
 # Два оператора: по одному сертификату возможно только одно соединение, и make command
@@ -31,7 +52,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-down k8s-delete test-k8s ca emulator watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s ca emulator watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -58,33 +79,33 @@ certs: ca ## Выпустить недостающие сертификаты н
 	@cat $(DEVICES:%=deploy/certs/devices/%/tls.crt) $(OPERATORS:%=deploy/certs/operators/%/tls.crt) | $(ENROLL)
 
 emulator: ## Запустить эмулятор: make emulator ID=device-002, остановка Ctrl+C
-	$(COMPOSE) run --rm --build emulator device.py --host mosquitto --certs /certs --id $(ID)
+	$(CLIENT) device.py --host mosquitto --certs /certs --id $(ID)
 
 watch: ## Показывать телеметрию всех устройств от имени оператора
-	$(COMPOSE) run --rm --build emulator console.py --host mosquitto --certs /certs --id operator-1 watch
+	$(CLIENT) console.py --host mosquitto --certs /certs --id operator-1 watch
 
 command: ## Отправить команду: make command ID=device-001 CMD='{"led": "on"}'
-	$(COMPOSE) run --rm --build emulator console.py --host mosquitto --certs /certs --id operator-2 send $(ID) '$(CMD)'
+	$(CLIENT) console.py --host mosquitto --certs /certs --id operator-2 send $(ID) '$(CMD)'
 
 trust: ## Показать доверие ко всем устройствам
-	@$(COMPOSE) exec trust /trust-service status
+	@$(TRUST) status
 
 trust-reset: ## Забыть устройство, оно начнёт как новое: make trust-reset ID=device-001
-	@$(COMPOSE) exec trust /trust-service reset $(ID)
+	@$(TRUST) reset $(ID)
 
 registry: ## Показать реестр сертификатов и отзывы
-	@$(COMPOSE) exec -T identity /identity-service status
+	@$(IDENTITY) status
 
 revoke: ## Отозвать клиента немедленно: make revoke ID=device-001 REASON="ключ украден"
 	$(NEED_ID)
-	@$(COMPOSE) exec -T identity /identity-service revoke "$(ID)" "$$REASON"
+	@$(IDENTITY) revoke "$(ID)" "$$REASON"
 
-reissue: ca ## Вернуть отозванного клиента с новым ключом: make reissue ID=device-001
+reissue: $(if $(filter compose,$(IN)),ca) ## Вернуть отозванного клиента с новым ключом: make reissue ID=device-001
 	$(NEED_ID)
-	$(COMPOSE) run --rm issuer --force $(KIND) "$(ID)"
-	@$(ENROLL) --restore < "deploy/certs/$(KIND)s/$(ID)/tls.crt"
+	$(ISSUE) --force $(KIND) "$(ID)"
+	@$(ENROLL) --restore < "$(CERTS)/$(KIND)s/$(ID)/tls.crt"
 	@# Доверие считалось по поведению вора тоже, поэтому начинаем заново.
-	@if [ $(KIND) = device ]; then $(COMPOSE) exec -T trust /trust-service reset "$(ID)"; fi
+	@if [ $(KIND) = device ]; then $(TRUST) reset "$(ID)"; fi
 
 # Строгая проверка, единый формат, тесты и 100% покрытие. Docker нужен, брокер и CA нет.
 test-policy: ## Проверить политику OPA
@@ -205,9 +226,6 @@ experiment-rotation: up ## Провести эксперимент со сбоя
 	docker run --rm -v "$(CURDIR)/$(EXPERIMENT):/data:ro" ztmq-emulator rotation_report.py /data/rotation-failures.json /data/rotation-theft.json > $(EXPERIMENT)/rotation.md
 
 # --- Kubernetes ---
-# Контекст указан явно: команды не должны случайно попасть в другой кластер.
-K8S := kubectl --context k3d-ztmq
-
 CALICO := deploy/k8s/network/calico-v3.33.1.yaml
 CALICO_SUM := 3368e62807b949438842e31f46c9b6df741731b4c755d0a622dd062b2cb20495
 
@@ -226,9 +244,17 @@ k8s-up: $(CALICO) ## Создать или запустить кластер Kub
 	$(K8S) -n kube-system rollout status daemonset/calico-node --timeout=900s
 	$(K8S) -n kube-system wait --for=condition=Available deployment/coredns --timeout=180s
 	$(K8S) wait --for=condition=Ready node --all --timeout=120s
-	$(K8S) apply --server-side --force-conflicts -k deploy/k8s
+	@bash deploy/k8s/deploy.sh
 	@bash deploy/k8s/pki/bootstrap.sh
 	$(K8S) -n ztmq-pki rollout status statefulset/step-ca --timeout=600s
+	$(K8S) -n ztmq rollout status statefulset/broker --timeout=600s
+	@$(MAKE) --no-print-directory k8s-certs IN=k8s
+
+# Как make certs: выпускает только то, чего нет или что скоро истечёт, и вносит в реестр.
+k8s-certs: # Сертификаты устройств и операторов для кластера
+	@set -e; for id in $(DEVICES); do $(ISSUE) device "$$id"; done
+	@set -e; for name in $(OPERATORS); do $(ISSUE) operator "$$name"; done
+	@cat $(DEVICES:%=$(CERTS)/devices/%/tls.crt) $(OPERATORS:%=$(CERTS)/operators/%/tls.crt) | $(ENROLL)
 
 k8s-down: ## Остановить кластер, данные сохраняются
 	k3d cluster stop ztmq
@@ -236,6 +262,7 @@ k8s-down: ## Остановить кластер, данные сохраняю�
 k8s-delete: ## Удалить кластер вместе со всеми данными
 	k3d cluster delete ztmq
 
-test-k8s: ## Проверить запреты в кластере и CA
+test-k8s: ## Проверить кластер: запреты, CA и всю систему
 	@bash deploy/k8s/tests/test-cluster.sh
 	@bash deploy/k8s/tests/test-pki.sh
+	@bash deploy/k8s/tests/test-system.sh

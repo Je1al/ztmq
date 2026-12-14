@@ -78,7 +78,7 @@ send_and_log() {
   k -n ztmq-pki logs step-ca-0 -c step-ca --since=5s | grep "path=/1.0/sign" | tail -1
   return 1
 }
-check "сертификат устройства выпускается с этого компьютера" bash $pki/issue-cert.sh device device-pki-test
+check "сертификат устройства выпускается с этого компьютера" bash $pki/issue-cert.sh --force device device-pki-test
 device=$certs/devices/device-pki-test
 text() { openssl x509 -in "$device/tls.crt" -noout -text; }
 verify() { # цепочка: устройство - промежуточный - корневой

@@ -28,6 +28,12 @@ options:
       # HTTP-вход в кластер не нужен: снаружи приходят только MQTT и обновление сертификатов.
       - arg: --disable=traefik
         nodeFilters: ["server:*"]
+      # Встроенный балансировщик подменяет адрес клиента своим, и по журналу нельзя понять, откуда
+      # пришёл вор. Вместо него порты узла, их диапазон включает 8883 и 8444.
+      - arg: --disable=servicelb
+        nodeFilters: ["server:*"]
+      - arg: --kube-apiserver-arg=service-node-port-range=8000-9000
+        nodeFilters: ["server:*"]
       # Сеть и сетевые правила ставим отдельно: deploy/k8s/network
       - arg: --flannel-backend=none
         nodeFilters: ["server:*"]

@@ -1,9 +1,0 @@
-# Шаблоны сертификатов для CA в Kubernetes, те же, что в Docker Compose.
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-configMapGenerator:
-  - name: ca-templates
-    files:
-      - templates/device.tpl
-      - templates/operator.tpl
-      - templates/service.tpl

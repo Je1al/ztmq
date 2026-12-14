@@ -1,12 +1,15 @@
 #!/bin/bash
 # Выпускает сертификат устройства или оператора в кластере:
-#   issue-cert.sh device <id>        -> deploy/certs/k8s/devices/<id>/
-#   issue-cert.sh operator <имя>     -> deploy/certs/k8s/operators/<имя>/
+#   issue-cert.sh [--force] device <id>        -> deploy/certs/k8s/devices/<id>/
+#   issue-cert.sh [--force] operator <имя>     -> deploy/certs/k8s/operators/<имя>/
 # Ключ создаётся на этом компьютере и никуда не передаётся, в CA уходит только запрос.
+# Если прежний сертификат ещё годится, ничего не делает, --force выпускает новый в любом случае.
 set -euo pipefail
 cd "$(dirname "$0")"
-usage() { echo "Использование: issue-cert.sh device <id> | operator <имя>" >&2; exit 2; }
+usage() { echo "Использование: issue-cert.sh [--force] device <id> | operator <имя>" >&2; exit 2; }
 
+force=
+if [ "${1:-}" = --force ]; then force=1; shift; fi
 [ $# -eq 2 ] || usage
 role=$1 name=$2
 case $role in device | operator) ;; *) usage ;; esac
@@ -14,13 +17,24 @@ case $role in device | operator) ;; *) usage ;; esac
 [[ $name =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || { echo "Недопустимое имя: $name" >&2; exit 2; }
 
 certs=../../certs/k8s
+target=$certs/${role}s/$name
+still_good() { # от нашего CA, подходит к ключу, и впереди больше трети суток
+  [ -f "$target/tls.crt" ] && [ -f "$target/tls.key" ] &&
+    openssl verify -CAfile ../../secrets/k8s-ca/root_ca.crt -untrusted "$target/tls.crt" "$target/tls.crt" &&
+    openssl x509 -in "$target/tls.crt" -noout -checkend 28800 &&
+    [ "$(openssl x509 -in "$target/tls.crt" -noout -pubkey)" = "$(openssl pkey -in "$target/tls.key" -pubout)" ]
+}
+if [ -z "$force" ] && still_good > /dev/null 2>&1; then
+  echo "Ещё действует: deploy/certs/k8s/${role}s/$name"
+  exit 0
+fi
+
 mkdir -p "$certs/ca"
 new=$(mktemp -d "$certs/.new.XXXXXX") # при ошибке прежний сертификат останется целым
 trap 'rm -rf "$new"' EXIT
 bash request-cert.sh "$role" "$name" "$new/tls.key" > "$new/request"
 bash send-request.sh < "$new/request" > "$new/tls.crt"
 
-target=$certs/${role}s/$name
 mkdir -p "$target"
 install -m 644 ../../secrets/k8s-ca/root_ca.crt "$certs/ca/root_ca.crt"
 install -m 600 "$new/tls.key" "$target/tls.key"

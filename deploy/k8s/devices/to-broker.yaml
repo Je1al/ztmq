@@ -1,0 +1,19 @@
+# Эмуляторам в кластере доступны те же два порта, что и настоящим устройствам.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: to-broker
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ztmq
+          podSelector:
+            matchLabels:
+              app: broker
+      ports:
+        - port: 8883
+        - port: 8444
