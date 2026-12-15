@@ -1,8 +1,8 @@
 # Под создаётся, только если каждый его образ:
 #   наш, и его подписал CI этого репозитория из ветки main. CI подписывает после всех проверок;
 #   step-ca, Flux, CSI-драйвер SPIFFE или регистратор CSI от Kubernetes, и их подписали авторы;
-#   или OPA и SPIRE (сервер, агент, controller-manager) с точной контрольной суммой: подписи
-#   у них нет.
+#   или OPA и SPIRE (сервер, агент, controller-manager, spiffe-helper) с точной контрольной
+#   суммой: подписи у них нет.
 # Обновление OPA меняется сразу здесь и в ../../system/broker.yaml, SPIRE здесь и в ../../spire.
 apiVersion: policies.kyverno.io/v1
 kind: ImageValidatingPolicy
@@ -87,4 +87,5 @@ spec:
           image.matches('^ghcr[.]io/spiffe/spire-server:1[.]16[.]1@sha256:8b10b89e4bde50ffb6ea9c0881e0a9de43d44cbfab597ef438c864801a2bafff$') ||
           image.matches('^ghcr[.]io/spiffe/spire-agent:1[.]16[.]1@sha256:9b3cc5ecf69dfb4ae942a5910614600d5ec6aff4a86e1eb71662949bf9a80c7a$') ||
           image.matches('^ghcr[.]io/spiffe/spire-controller-manager:0[.]7[.]1@sha256:0208ba1507bb1c9fc9f02a417b6018e2d34ec5a54d6882e4f8b08fff510e3a35$') ||
+          image.matches('^ghcr[.]io/spiffe/spiffe-helper:0[.]12[.]4@sha256:8c63bb63f61c00ab79080fd7dea80cecb47558989c2b8d84f6a6d0dc7a1fba32$') ||
           image.matches('^(docker[.]io/)?openpolicyagent/opa:1[.]23[.]2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3$'))

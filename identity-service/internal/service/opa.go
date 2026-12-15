@@ -3,23 +3,27 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
-// OPA обращается к OPA через её Unix-сокет: записывает реестр и спрашивает решения.
+// OPA обращается к OPA: записывает реестр и спрашивает решения.
 type OPA struct {
 	client *http.Client
+	base   string
 }
 
-// NewOPA готовит запись. Сама OPA может быть ещё не запущена.
+// NewOPA - OPA в том же поде или контейнерной сети, через её Unix-сокет. Сама OPA может быть
+// ещё не запущена.
 func NewOPA(socket string) *OPA {
-	return &OPA{client: &http.Client{
+	return &OPA{base: "http://opa", client: &http.Client{
 		Timeout: 2 * time.Second,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
@@ -27,10 +31,19 @@ func NewOPA(socket string) *OPA {
 	}}
 }
 
+// NewRemoteOPA - OPA в другом поде, по сети через mTLS. Кто на каком конце, решают
+// удостоверения SPIFFE в config, см. пакет spiffe.
+func NewRemoteOPA(base string, config *tls.Config) *OPA {
+	return &OPA{base: strings.TrimRight(base, "/"), client: &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: config},
+	}}
+}
+
 // Publish заменяет data.identity целиком. После возврата без ошибки политика уже
 // пользуется новыми данными.
 func (o *OPA) Publish(ctx context.Context, document []byte) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://opa/v1/data/identity", bytes.NewReader(document))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPut, o.base+"/v1/data/identity", bytes.NewReader(document))
 	if err != nil {
 		return err
 	}
@@ -60,7 +73,7 @@ func (o *OPA) MayRenew(ctx context.Context, subject Subject) (bool, string, erro
 	if err != nil {
 		return false, "", err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://opa/v1/data/ztmq/authz/decision", bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, o.base+"/v1/data/ztmq/authz/decision", bytes.NewReader(body))
 	if err != nil {
 		return false, "", err
 	}

@@ -65,8 +65,8 @@ k -n kyverno rollout status deployment/kyverno-admission-controller --timeout=12
 check "Kyverno вернулся, подписанный образ запускается" soon run back "$stepca"
 
 echo "Наши образы"
-images=$(k -n ztmq get pod broker-0 -o json |
-  jq -r '.spec.containers[].image, .spec.initContainers[].image | select(contains("ztmq"))' | sort -u)
+images=$(k -n ztmq get pod broker-0 identity-0 -o json |
+  jq -r '.items[].spec | .containers[].image, .initContainers[].image | select(contains("ztmq"))' | sort -u)
 all_ours() { [ "$(grep -cE '^ghcr[.]io/je1al/ztmq/(broker|trust|identity)@sha256:[0-9a-f]{64}$' <<< "$images")" = 3 ] || { echo "$images"; return 1; }; }
 check "система работает из трёх подписанных образов" all_ours
 mine=$(grep /trust@ <<< "$images")

@@ -126,7 +126,20 @@ device-002  ОТОЗВАН    7e219ce2f9d4  2026-12-13 23:20:42  0              
 | [main.go](main.go) | Запуск и команды `status`, `health`, `enroll`, `revoke` |
 | [internal/registry/](internal/registry/) | Правила реестра, без сети и часов |
 | [internal/service/](internal/service/) | Команды оператора, приём обновлений, хранение, передача в OPA |
+| [internal/spiffe/](internal/spiffe/) | mTLS к OPA по удостоверениям SPIFFE и проверка её имени |
 | [internal/ca/](internal/ca/) | Запрос сертификата у step-ca |
+
+OPA по умолчанию рядом, на Unix-сокете `/run/opa/opa.sock`, как в Docker Compose. В Kubernetes
+сервис живёт в своём поде и ходит к OPA по сети, это задают две переменные:
+
+| Переменная | Что задаёт |
+|---|---|
+| `OPA_URL` | Адрес OPA, например `https://opa:8182` |
+| `OPA_SPIFFE_ID` | Чьё удостоверение SPIFFE должно быть у OPA: `spiffe://ztmq/ns/ztmq/sa/broker` |
+
+Своё удостоверение сервис берёт из файлов, которые кладёт spiffe-helper в `/svid`. Сервер он
+проверяет сам ([internal/spiffe/](internal/spiffe/)): цепочка сходится к корню SPIFFE, имя
+ровно одно и равно `OPA_SPIFFE_ID`. Внешних библиотек для этого не нужно.
 
 Командами оператора сервис управляется через Unix-сокет `control.sock`, в сеть он открывает
 только порт 8444. Реестр хранится в томе `identity-state`. Ключ, которым сервис просит CA

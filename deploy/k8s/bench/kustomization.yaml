@@ -1,6 +1,8 @@
 # Копия пода системы для замера скорости, настоящий при этом не затрагивается. Запускает
 # run.sh. Отличия: состояние временное, оценка trust-сервиса в OPA не попадает (предельная
-# нагрузка для него выглядит как флуд), а доверие у всех устройств полное.
+# нагрузка для него выглядит как флуд), а доверие у всех устройств полное. Identity-сервис
+# здесь в том же поде и передаёт реестр через сокет, как в Docker Compose: замер касается
+# решения на каждое сообщение, а не того, как реестр попадает в OPA.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: ztmq
@@ -13,7 +15,13 @@ resources:
   - ../system/config
   - ../system/broker.yaml
 patches:
-  - target: {kind: Service}
+  - target: {kind: Service, name: opa}
+    patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata: {name: opa}
+      $patch: delete
+  - target: {kind: Service, name: broker}
     patch: |-
       - {op: remove, path: /spec/clusterIP}
       - op: replace
@@ -23,7 +31,7 @@ patches:
           - {name: mtls, port: 8884, nodePort: 8894}
   - target: {kind: NetworkPolicy}
     patch: |-
-      - {op: replace, path: /spec/ingress/0/ports, value: [{port: 8883}, {port: 8884}]}
+      - {op: replace, path: /spec/ingress, value: [{ports: [{port: 8883}, {port: 8884}]}]}
   - target: {kind: StatefulSet}
     patch: |-
       - {op: remove, path: /spec/volumeClaimTemplates}
@@ -40,10 +48,38 @@ patches:
               - {name: trust-state, emptyDir: {}}
               - {name: identity-state, emptyDir: {}}
               - {name: nowhere, emptyDir: {}}
+              - {name: renewal-key, secret: {secretName: renewal-key, defaultMode: 0440}}
+              - {name: identity-cert, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+              - {name: identity-socket, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
             initContainers:
+              - name: rotator
+                env:
+                  - {name: ROTATE, value: broker identity}
+                volumeMounts:
+                  - {name: identity-cert, mountPath: /certs/identity}
               - name: trust # принимает и оценивает все события, но OPA по этому адресу нет
                 volumeMounts:
                   - {name: nowhere, mountPath: /run/opa}
+              - name: identity
+                image: ztmq-identity:dev
+                restartPolicy: Always
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: [ALL]
+                startupProbe:
+                  exec:
+                    command: [/identity-service, health]
+                  periodSeconds: 1
+                  failureThreshold: 60
+                volumeMounts:
+                  - {name: opa-socket, mountPath: /run/opa}
+                  - {name: identity-socket, mountPath: /run/identity}
+                  - {name: identity-state, mountPath: /var/lib/identity}
+                  - {name: renewal-key, mountPath: /run/renewal}
+                  - {name: root-ca, mountPath: /certs/ca}
+                  - {name: identity-cert, mountPath: /certs/identity, readOnly: true}
             containers:
               - name: full-trust # вместо него доверие в OPA записывает эта программа
                 image: ztmq-emulator:dev

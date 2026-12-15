@@ -1,6 +1,7 @@
 #!/bin/bash
-# Выпускает сертификаты брокера и identity-сервиса при запуске пода и обновляет их, когда прошло
-# две трети срока. Ключи лежат в памяти пода: на диск и в секреты кластера они не попадают.
+# Выпускает сертификаты брокера или identity-сервиса при запуске пода и обновляет их, когда
+# прошло две трети срока. Ключи лежат в памяти пода: на диск и в секреты кластера они не попадают.
+# Какие сертификаты выпускать, задаёт ROTATE: broker, identity или оба через пробел.
 set -uo pipefail
 root=/certs/ca/root_ca.crt
 
@@ -45,8 +46,13 @@ trap 'exit 0' TERM INT
 while :; do
   pause=60
   # Имена, по которым клиенты обращаются к серверам: внутри кластера и с этого компьютера.
-  ensure /certs/broker mosquitto mosquitto localhost 127.0.0.1 || pause=2
-  ensure /certs/identity identity identity localhost 127.0.0.1 || pause=2
+  for service in $ROTATE; do
+    case $service in
+      broker) ensure /certs/broker mosquitto mosquitto localhost 127.0.0.1 || pause=2 ;;
+      identity) ensure /certs/identity identity identity localhost 127.0.0.1 || pause=2 ;;
+      *) echo "ROTATE: неизвестный сервис $service"; exit 1 ;;
+    esac
+  done
   sleep "$pause" &
   wait $! # чтобы остановка не ждала конца паузы
 done

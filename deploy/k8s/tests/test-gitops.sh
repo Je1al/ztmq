@@ -91,7 +91,7 @@ RULE
 
 echo "Новая политика и устройства"
 bash ../pki/issue-cert.sh --force device $device > /dev/null
-k -n ztmq exec -i broker-0 -c identity -- /identity-service enroll --restore < "../../certs/k8s/devices/$device/tls.crt" > /dev/null
+k -n ztmq exec -i identity-0 -c identity -- /identity-service enroll --restore < "../../certs/k8s/devices/$device/tls.crt" > /dev/null
 k -n ztmq exec broker-0 -c trust -- /trust-service reset $device > /dev/null
 DOCKER_ARGS="-d --name ztmq-sys-gitops" bash ../emulator.sh cluster_probe.py open $device > /dev/null
 answers() { [ "$(docker logs ztmq-sys-gitops 2> /dev/null | xargs)" = "$1" ]; }

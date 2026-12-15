@@ -9,6 +9,10 @@
 //
 // Переменная IDENTITY_LIFETIME задаёт срок новых сертификатов (по умолчанию 24h), а
 // IDENTITY_OVERLAP - сколько после замены ещё принимается прежний (по умолчанию 10m).
+//
+// OPA по умолчанию рядом, на Unix-сокете. В Kubernetes identity-сервис живёт в своём поде, и
+// тогда OPA_URL задаёт её адрес, а OPA_SPIFFE_ID - имя, которое должно быть у неё в
+// удостоверении SPIFFE. Своё удостоверение сервис берёт из файлов spiffe-helper в /svid.
 package main
 
 import (
@@ -32,11 +36,13 @@ import (
 	"github.com/Je1al/ztmq/identity-service/internal/ca"
 	"github.com/Je1al/ztmq/identity-service/internal/registry"
 	"github.com/Je1al/ztmq/identity-service/internal/service"
+	"github.com/Je1al/ztmq/identity-service/internal/spiffe"
 )
 
 const (
 	controlSocket = "/run/identity/control.sock"
 	opaSocket     = "/run/opa/opa.sock"
+	svidDir       = "/svid" // удостоверение SPIFFE, кладёт spiffe-helper
 	registryFile  = "/var/lib/identity/registry.json"
 
 	renewalAddress = ":8444"
@@ -121,7 +127,10 @@ func serve() error {
 		return err
 	}
 
-	opa := service.NewOPA(opaSocket)
+	opa, err := newOPA()
+	if err != nil {
+		return err
+	}
 	s := service.New(r, store, opa, log)
 	log.Info("identity-сервис запущен", "clients", len(r.Access()), "lifetime", lifetime, "overlap", overlap)
 
@@ -146,6 +155,19 @@ func serve() error {
 }
 
 // duration читает длительность из переменной окружения: не меньше lowest и не больше суток.
+// newOPA выбирает, как достучаться до OPA: через сокет или по сети с удостоверением SPIFFE.
+func newOPA() (*service.OPA, error) {
+	address := os.Getenv("OPA_URL")
+	if address == "" {
+		return service.NewOPA(opaSocket), nil
+	}
+	server := os.Getenv("OPA_SPIFFE_ID")
+	if server == "" {
+		return nil, errors.New("с OPA_URL нужен и OPA_SPIFFE_ID: без него непонятно, кому доверять")
+	}
+	return service.NewRemoteOPA(address, spiffe.ClientConfig(spiffe.InDir(svidDir), server)), nil
+}
+
 func duration(name string, usual, lowest time.Duration) (time.Duration, error) {
 	value := os.Getenv(name)
 	if value == "" {

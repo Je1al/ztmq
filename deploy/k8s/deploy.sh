@@ -38,6 +38,12 @@ if [ "${#missing[@]}" -gt 0 ]; then
   echo "Передаю в кластер: ${missing[*]}"
   k3d image import --cluster ztmq "${missing[@]}" > /dev/null
 fi
+# Раньше реестр жил на томе пода брокера. Тома у StatefulSet менять нельзя, поэтому прежний
+# один раз удаляется и создаётся заново. Доверие лежит на своём томе и сохраняется (решение 082).
+if kubectl --context k3d-ztmq -n ztmq get statefulset broker -o jsonpath='{.spec.volumeClaimTemplates[*].metadata.name}' 2> /dev/null |
+  grep -qw identity-state; then
+  kubectl --context k3d-ztmq -n ztmq delete statefulset broker
+fi
 kubectl --context k3d-ztmq -n flux-system patch kustomizations.kustomize.toolkit.fluxcd.io ztmq \
   --type merge -p '{"spec": {"suspend": true}}' > /dev/null 2>&1 || true # Flux может и не быть
 kubectl --context k3d-ztmq apply --server-side --force-conflicts -f - <<< "$manifests"

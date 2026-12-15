@@ -15,7 +15,7 @@ ISSUE := $(COMPOSE) run --rm issuer
 CERTS := deploy/certs
 else ifeq ($(IN),k8s)
 TRUST := $(K8S) -n ztmq exec broker-0 -c trust -- /trust-service
-IDENTITY := $(K8S) -n ztmq exec -i broker-0 -c identity -- /identity-service
+IDENTITY := $(K8S) -n ztmq exec -i identity-0 -c identity -- /identity-service
 CLIENT := DOCKER_ARGS="--rm -i" bash deploy/k8s/emulator.sh
 ISSUE := bash deploy/k8s/pki/issue-cert.sh
 CERTS := deploy/certs/k8s
@@ -287,6 +287,7 @@ k8s-up: $(CALICO) $(SPIRE_CRDS) $(if $(filter signed,$(IMAGES)),$(KYVERNO) $(FLU
 	@if [ $(IMAGES) = signed ]; then $(K8S) -n flux-system wait --for=condition=Ready ocirepository/ztmq kustomization/ztmq --timeout=600s; fi
 	$(K8S) -n ztmq-pki rollout status statefulset/step-ca --timeout=600s
 	$(K8S) -n ztmq rollout status statefulset/broker --timeout=600s
+	$(K8S) -n ztmq rollout status statefulset/identity --timeout=600s
 	@$(MAKE) --no-print-directory k8s-certs IN=k8s
 
 # Как make certs: выпускает только то, чего нет или что скоро истечёт, и вносит в реестр.

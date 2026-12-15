@@ -16,3 +16,6 @@ configMapGenerator:
     files:
       - ../rotate.sh
       - ../../pki/make-request.sh
+  - name: spiffe-helper
+    files:
+      - ../spiffe-helper.conf

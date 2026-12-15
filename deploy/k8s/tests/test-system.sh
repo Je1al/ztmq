@@ -12,6 +12,8 @@ tmp=$(mktemp -d)
 cleanup() {
   docker rm -f ztmq-sys-open ztmq-sys-outage >/dev/null 2>&1
   k -n ztmq-devices delete pod probe --ignore-not-found --wait=false >/dev/null 2>&1
+  k -n ztmq delete pod opa-impostor opa-outsider --ignore-not-found --wait=false >/dev/null 2>&1
+  k -n ztmq delete serviceaccount spiffe-check --ignore-not-found >/dev/null 2>&1
 }
 trap 'k -n ztmq-pki scale statefulset step-ca --replicas=1 > /dev/null 2>&1; cleanup; rm -rf "$tmp"; for id in $enrolled $stranger; do rm -rf "${certs:?}/$id"; done' EXIT
 cleanup
@@ -19,32 +21,42 @@ cleanup
 probe() { bash ../emulator.sh cluster_probe.py "$@"; }
 inside() { k -n ztmq exec broker-0 -c "$1" -- "${@:2}"; } # inside <контейнер> <команда>...
 trust() { inside trust /trust-service "$@"; }
-identity() { k -n ztmq exec -i broker-0 -c identity -- /identity-service "$@"; }
+identity() { k -n ztmq exec -i identity-0 -c identity -- /identity-service "$@"; }
 score() { trust status | awk -v id="$1" '$1 == id {print $2}'; }
-ready() { k -n ztmq wait --for=condition=Ready pod/broker-0 --timeout=120s; }
+ready() { k -n ztmq wait --for=condition=Ready pod/broker-0 pod/identity-0 --timeout=120s; }
 
 for id in $enrolled $stranger; do bash ../pki/issue-cert.sh --force device "$id" > /dev/null || exit 1; done
 for id in $enrolled; do cat "$certs/$id/tls.crt"; done | identity enroll --restore > /dev/null || exit 1
 # shellcheck disable=SC2086 # имена разделены пробелами
 trust reset $enrolled > /dev/null
 
-echo "Под системы"
-check "все пять контейнеров работают" answer 5 eval \
-  'k -n ztmq get pod broker-0 -o json | jq "[.status.containerStatuses[], .status.initContainerStatuses[] | select(.ready)] | length"'
-listening() { # порты, которые слушает под
-  inside mosquitto cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {split($2, a, ":"); print a[2]}' | sort -u |
-    while read -r port; do echo $((16#$port)); done | sort -n | xargs
+echo "Поды системы"
+containers() { k -n ztmq get pod "$1" -o json | jq "[.status.containerStatuses[], .status.initContainerStatuses[] | select(.ready)] | length"; }
+check "у брокера работают все пять контейнеров" answer 5 containers broker-0
+check "у identity-сервиса все три" answer 3 containers identity-0
+listening() { # listening <под> <контейнер, где есть cat>: порты, которые слушает под
+  k -n ztmq exec "$1" -c "$2" -- cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" {split($2, a, ":"); print a[2]}' |
+    sort -u | while read -r port; do echo $((16#$port)); done | sort -n | xargs
 }
-check "под слушает только MQTT и обновление сертификатов" answer "8444 8883" listening
-hidden() { inside "$1" sh -c 'for path; do [ ! -e "$path" ] || { echo "виден $path"; exit 1; }; done' - "${@:2}"; }
+check "брокер слушает MQTT, OPA для identity-сервиса и проверку здоровья spiffe-helper" \
+  answer "8090 8182 8883" listening broker-0 mosquitto
+check "identity-сервис слушает обновление сертификатов и проверку здоровья" answer "8090 8444" listening identity-0 rotator
+hidden() { # hidden <под> <контейнер> <путь>...: этих путей контейнер не видит
+  k -n ztmq exec "$1" -c "$2" -- sh -c 'for path; do [ ! -e "$path" ] || { echo "виден $path"; exit 1; }; done' - "${@:3}"
+}
 check "контроль: свой ключ брокер видит" inside mosquitto test -r /certs/broker/tls.key
-check "чужие ключи, реестр и выпуск сертификатов брокеру не видны" \
-  hidden mosquitto /certs/identity /issuer /run/renewal /run/identity /var/lib/identity /var/lib/trust
-check "ключ для обновления устройств не виден rotator" hidden rotator /run/renewal /run/identity /run/opa
-in_memory() { inside rotator sh -c 'for dir in broker identity; do grep -q "^tmpfs /certs/$dir " /proc/mounts || exit 1; done'; }
-check "ключи серверов только в памяти" in_memory
-check "сертификаты серверов выпущены по одному разу" answer 2 eval \
-  'k -n ztmq logs broker-0 -c rotator | grep -c "выпущен сертификат"'
+check "чужие ключи, реестр, удостоверение SPIFFE и выпуск сертификатов брокеру не видны" \
+  hidden broker-0 mosquitto /certs/identity /issuer /run/renewal /run/identity /var/lib/identity /var/lib/trust /svid /spiffe-workload-api
+secrets() { k -n ztmq get pod "$1" -o json | jq -r '[.spec.volumes[] | .secret.secretName // empty] | join(" ")'; }
+check "в поде брокера из секретов только ключ для его сертификата" answer server-issuer secrets broker-0
+check "ключ для обновления устройств не виден rotator identity-сервиса" \
+  hidden identity-0 rotator /run/renewal /run/identity /svid /spiffe-workload-api
+tmpfs() { k -n ztmq exec "$1" -c rotator -- grep -q "^tmpfs $2 " /proc/mounts; }
+memory() { k -n ztmq get pod "$1" -o json | jq -e '.spec.volumes[] | select(.name == "svid") | .emptyDir.medium == "Memory"'; }
+check "ключи серверов только в памяти" eval 'tmpfs broker-0 /certs/broker && tmpfs identity-0 /certs/identity'
+check "удостоверения SPIFFE тоже" eval 'memory broker-0 && memory identity-0'
+issued() { for pod in broker-0 identity-0; do k -n ztmq logs $pod -c rotator | grep -c "выпущен сертификат"; done | xargs; }
+check "сертификаты серверов выпущены по одному разу" answer "1 1" issued
 
 echo "Сеть"
 out() { inside mosquitto sh -c "nc -w 2 $1 $2 < /dev/null > /dev/null 2>&1 && echo open || echo closed"; }
@@ -54,8 +66,24 @@ check "система не может управлять кластером" ans
 k -n ztmq-devices apply -f probe.yaml > /dev/null
 k -n ztmq-devices wait --for=condition=Ready pod/probe --timeout=90s > /dev/null
 check "эмулятор в кластере видит MQTT" answer open tcp ztmq-devices 10.43.0.91 8883
-check "и обновление сертификатов" answer open tcp ztmq-devices 10.43.0.91 8444
+check "и обновление сертификатов" answer open tcp ztmq-devices 10.43.0.92 8444
 check "но не CA" answer closed tcp ztmq-devices 10.43.0.90 9000
+check "и не OPA" answer closed tcp ztmq-devices 10.43.0.93 8182
+check "порт OPA не выходит на узел" answer ClusterIP k -n ztmq get service opa -o jsonpath='{.spec.type}'
+
+echo "OPA по сети"
+# Самозванец в ztmq со своим удостоверением SPIFFE, но не identity-сервиса, пробует записать реестр.
+helper=$(k -n ztmq get configmap -o name | sed -n 's|^configmap/\(spiffe-helper-.*\)|\1|p')
+k -n ztmq create serviceaccount spiffe-check > /dev/null
+impostor() { # impostor <имя> [без метки сети]: что ответила OPA, 000 - соединения не было
+  local out=
+  sed -e "s/^  name: opa-impostor$/  name: $1/" -e "s/name: spiffe-helper} .*/name: $helper}/" \
+    ${2:+-e '/ztmq\/opa-client/d'} opa-impostor.yaml | k -n ztmq apply -f - > /dev/null
+  for _ in $(seq 120); do out=$(k -n ztmq logs "$1" -c curl 2> /dev/null) && [ -n "$out" ] && break; sleep 1; done
+  echo "$out"
+}
+check "с меткой сеть подпускает, но с чужим удостоверением OPA отказывает" answer 401 impostor opa-impostor
+check "без метки сеть к OPA не подпускает" answer 000 impostor opa-outsider without-label
 
 echo "Устройства снаружи"
 check "без сертификата и с самодельным сертификатом не пускает" probe strangers sys-good
@@ -110,7 +138,8 @@ before=$(score sys-scan)
 measured "контроль, без аварии" true
 measured "брокер аварийно завершился" kill_container mosquitto
 measured "OPA аварийно завершилась" kill_container opa
-measured "под удалён" k -n ztmq delete pod broker-0 --now
+measured "под брокера удалён" k -n ztmq delete pod broker-0 --now
+measured "под identity-сервиса удалён, OPA помнит реестр" k -n ztmq delete pod identity-0 --now
 # Под запускается, а CA ещё нет: так бывает при запуске всего кластера.
 without_ca() {
   k -n ztmq-pki scale statefulset step-ca --replicas=0 && k -n ztmq-pki wait --for=delete pod/step-ca-0 --timeout=60s &&
@@ -121,7 +150,7 @@ without_ca() {
 check "без CA брокер ждёт, а не падает, и запускается, когда CA вернулся" without_ca
 check "карантин пережил удаление пода: доверие $before" answer "$before" score sys-scan
 check "устройство в карантине по-прежнему ничего не может" probe telemetry sys-scan refused
-check "отзыв пережил удаление пода" probe telemetry sys-revoked refused
+check "отзыв пережил удаление обоих подов" probe telemetry sys-revoked refused
 check "исправное устройство работает" probe telemetry sys-good allowed
 
 finish

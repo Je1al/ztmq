@@ -1,8 +1,9 @@
-# Вся система в одном поде: брокер, OPA и наши сервисы общаются через Unix-сокеты, а те работают
-# только в пределах одной машины. Каждый контейнер видит лишь свои ключи и нужные ему сокеты.
+# Брокер, OPA и trust-сервис в одном поде: путь проверки доступа идёт через Unix-сокеты и не
+# выходит в сеть. Каждый контейнер видит лишь свои ключи и нужные ему сокеты. Identity-сервис
+# живёт в своём поде (identity.yaml) и ходит к OPA по сети с удостоверением SPIFFE.
 #
-# Экземпляр всегда один: Mosquitto не умеет работать кластером, а доверие и реестр хранятся
-# в файлах. После сбоя Kubernetes создаёт под заново.
+# Экземпляр всегда один: Mosquitto не умеет работать кластером, а доверие хранится в файле.
+# После сбоя Kubernetes создаёт под заново.
 apiVersion: v1
 kind: Service
 metadata:
@@ -15,9 +16,22 @@ spec:
     app: broker
   ports:
     - {name: mqtt, port: 8883, nodePort: 8883}
-    - {name: renewal, port: 8444, nodePort: 8444}
 ---
-# Эти два порта открыты всем: устройства приходят откуда угодно, и пускает их mTLS, а не адрес.
+# Вход в OPA для identity-сервиса. Только внутри кластера: на узел этот порт не выходит.
+apiVersion: v1
+kind: Service
+metadata:
+  name: opa
+spec:
+  clusterIP: 10.43.0.93 # постоянный: identity-сервису не нужен DNS
+  selector:
+    app: broker
+  ports:
+    - {name: opa, port: 8182}
+---
+# MQTT открыт всем: устройства приходят откуда угодно, и пускает их mTLS, а не адрес.
+# OPA по сети доступна только подам с меткой ztmq/opa-client, а из них пускает лишь того, у кого
+# удостоверение SPIFFE identity-сервиса.
 # Остальное закрыто. Исходящее соединение разрешено одно, к CA: to-step-ca.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -31,7 +45,20 @@ spec:
   ingress:
     - ports:
         - port: 8883
-        - port: 8444
+    - from:
+        - podSelector:
+            matchLabels:
+              ztmq/opa-client: "true"
+      ports:
+        - port: 8182
+---
+# Аккаунт пода нужен ради удостоверения SPIFFE: spiffe://ztmq/ns/ztmq/sa/broker. Управлять
+# кластером ему незачем, поэтому токена API нет.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: broker
+automountServiceAccountToken: false
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -48,7 +75,9 @@ spec:
       labels:
         app: broker
         ztmq/needs-ca: "true"
+        ztmq/spiffe: "true" # см. ../spire/identities.yaml
     spec:
+      serviceAccountName: broker
       terminationGracePeriodSeconds: 10
       enableServiceLinks: false
       hostAliases:
@@ -69,6 +98,8 @@ spec:
           image: smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
           restartPolicy: Always
           command: [bash, /scripts/rotate.sh]
+          env:
+            - {name: ROTATE, value: broker}
           securityContext: &limits
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -76,7 +107,7 @@ spec:
               drop: [ALL]
           startupProbe:
             exec:
-              command: [test, -f, /certs/broker/tls.crt, -a, -f, /certs/identity/tls.crt]
+              command: [test, -f, /certs/broker/tls.crt]
             periodSeconds: 1
             failureThreshold: 600 # CA может ещё запускаться
           livenessProbe:
@@ -86,7 +117,7 @@ spec:
               command:
                 - sh
                 - -c
-                - for s in broker identity; do step certificate needs-renewal /certs/$s/tls.crt --expires-in 75%; [ $? -eq 1 ] || exit 1; done
+                - step certificate needs-renewal /certs/broker/tls.crt --expires-in 75%; [ $? -eq 1 ]
             periodSeconds: 60
           resources:
             requests: {cpu: 5m, memory: 16Mi}
@@ -96,9 +127,28 @@ spec:
             - {name: root-ca, mountPath: /certs/ca}
             - {name: server-issuer, mountPath: /issuer}
             - {name: broker-cert, mountPath: /certs/broker}
-            - {name: identity-cert, mountPath: /certs/identity}
             - {name: rotator-tmp, mountPath: /tmp}
             - {name: rotator-tmp, mountPath: /home/step}
+        # Удостоверение SPIFFE пода в файлах для OPA. Идёт раньше неё: без файлов OPA не запустится.
+        - name: spiffe-helper
+          image: ghcr.io/spiffe/spiffe-helper:0.12.4@sha256:8c63bb63f61c00ab79080fd7dea80cecb47558989c2b8d84f6a6d0dc7a1fba32
+          restartPolicy: Always
+          args: [-config, /etc/spiffe-helper/spiffe-helper.conf]
+          securityContext: *limits
+          startupProbe:
+            httpGet: {path: /ready, port: 8090}
+            periodSeconds: 1
+            failureThreshold: 120
+          livenessProbe:
+            httpGet: {path: /live, port: 8090}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: spiffe-helper, mountPath: /etc/spiffe-helper}
+            - {name: spiffe, mountPath: /spiffe-workload-api, readOnly: true}
+            - {name: svid, mountPath: /svid}
         - name: opa
           image: openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3
           restartPolicy: Always
@@ -106,6 +156,15 @@ spec:
             - run
             - --server
             - --addr=unix:///run/opa/opa.sock
+            # Второй вход, по сети, только для identity-сервиса: mTLS 1.3 на удостоверениях
+            # SPIFFE. Кого из клиентов куда пускать, решает policies/system_authz.rego.
+            - --addr=https://0.0.0.0:8182
+            - --tls-cert-file=/svid/svid.pem
+            - --tls-private-key-file=/svid/svid_key.pem
+            - --tls-ca-cert-file=/svid/bundle.pem
+            - --tls-cert-refresh-period=1m # удостоверение живёт час, spiffe-helper меняет его раньше
+            - --min-tls-version=1.3
+            - --authentication=tls
             - --log-level=error
             - --skip-version-check
             - --authorization=basic
@@ -133,6 +192,7 @@ spec:
           volumeMounts:
             - {name: policies, mountPath: /policies}
             - {name: opa-socket, mountPath: /run/opa}
+            - {name: svid, mountPath: /svid, readOnly: true}
         - name: trust
           image: ztmq-trust:dev
           restartPolicy: Always
@@ -154,32 +214,6 @@ spec:
             - {name: opa-socket, mountPath: /run/opa}
             - {name: trust-socket, mountPath: /run/trust}
             - {name: trust-state, mountPath: /var/lib/trust}
-        - name: identity
-          image: ztmq-identity:dev
-          restartPolicy: Always
-          securityContext: *limits
-          startupProbe: &identity-health
-            exec:
-              command: [/identity-service, health]
-            periodSeconds: 1
-            timeoutSeconds: 5
-            failureThreshold: 60
-          livenessProbe:
-            <<: *identity-health
-            periodSeconds: 10
-            failureThreshold: 3
-          ports:
-            - containerPort: 8444
-          resources:
-            requests: {cpu: 20m, memory: 16Mi}
-            limits: {memory: 128Mi}
-          volumeMounts:
-            - {name: opa-socket, mountPath: /run/opa}
-            - {name: identity-socket, mountPath: /run/identity}
-            - {name: identity-state, mountPath: /var/lib/identity}
-            - {name: renewal-key, mountPath: /run/renewal}
-            - {name: root-ca, mountPath: /certs/ca}
-            - {name: identity-cert, mountPath: /certs/identity, readOnly: true}
       containers:
         - name: mosquitto
           image: ztmq-broker:dev
@@ -220,16 +254,18 @@ spec:
           configMap: {name: broker}
         - name: scripts
           configMap: {name: rotator}
-        - name: root-ca # три следующих создаёт ../pki/bootstrap.sh
+        - name: spiffe-helper
+          configMap: {name: spiffe-helper}
+        - name: spiffe # сокет агента SPIRE, см. ../spire/csi-driver.yaml
+          csi: {driver: csi.spiffe.io, readOnly: true}
+        - name: root-ca # два следующих создаёт ../pki/bootstrap.sh
           configMap: {name: root-ca}
         - name: server-issuer
           secret: {secretName: server-issuer, defaultMode: 0440}
-        - name: renewal-key
-          secret: {secretName: renewal-key, defaultMode: 0440}
         # Память, а не диск: ключи исчезают вместе с подом.
         - name: broker-cert
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
-        - name: identity-cert
+        - name: svid
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: rotator-tmp
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
@@ -237,19 +273,12 @@ spec:
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: trust-socket
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
-        - name: identity-socket
-          emptyDir: {medium: Memory, sizeLimit: 1Mi}
         - name: mosquitto-tmp
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
   volumeClaimTemplates:
-    # Доверие и карантин, реестр и отзывы: должны пережить удаление пода.
+    # Доверие и карантин: должны пережить удаление пода.
     - metadata:
         name: trust-state
-      spec:
-        accessModes: [ReadWriteOnce]
-        resources: {requests: {storage: 100Mi}}
-    - metadata:
-        name: identity-state
       spec:
         accessModes: [ReadWriteOnce]
         resources: {requests: {storage: 100Mi}}

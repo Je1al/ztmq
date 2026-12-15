@@ -16,4 +16,12 @@ spec:
               app: broker
       ports:
         - port: 8883
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ztmq
+          podSelector:
+            matchLabels:
+              app: identity
+      ports:
         - port: 8444
