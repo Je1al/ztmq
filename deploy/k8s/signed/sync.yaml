@@ -24,7 +24,6 @@ metadata:
 spec:
   interval: 1m
   retryInterval: 30s
-  timeout: 5m
   suspend: false
   sourceRef:
     kind: OCIRepository
@@ -32,5 +31,11 @@ spec:
   path: ./
   prune: true # что убрано из конфигурации, убирается и из кластера
   deletionPolicy: Orphan # но удаление самого Flux систему не удаляет
-  wait: true
+  # Готовность проверяем только у наборов подов. Пока Flux ждёт, правки он не откатывает, а
+  # удалённое вручную сетевое правило «готовым» не станет никогда: ждать пришлось бы до предела.
+  wait: false
+  healthChecks:
+    - {apiVersion: apps/v1, kind: StatefulSet, name: step-ca, namespace: ztmq-pki}
+    - {apiVersion: apps/v1, kind: StatefulSet, name: broker, namespace: ztmq}
+  timeout: 2m
   serviceAccountName: ztmq-deployer
