@@ -20,7 +20,7 @@ make k8s-up
 | Команда | Что делает |
 |---|---|
 | `make k8s-up` | Создаёт или запускает кластер, собирает образы, выпускает недостающие сертификаты |
-| `make test-k8s` | Проверяет запреты, CA и всю систему, около 6 минут |
+| `make test-k8s` | Проверяет запреты, CA, удостоверения SPIFFE и всю систему, около 7 минут |
 | `make k8s-up IMAGES=signed` | Кластер сам берёт последнюю конфигурацию, которую CI проверил и подписал |
 | `make test-signed` | Пробует обойти подписи и изменить кластер в обход git |
 | `make bench-k8s` | Сравнивает скорость с Docker Compose, около 18 минут |
@@ -36,7 +36,7 @@ make emulator IN=k8s ID=device-002
 Так же `watch`, `command`, `trust`, `trust-reset`, `registry`, `revoke` и `reissue`. Без `IN=k8s`
 они относятся к Docker Compose.
 
-Кластер занимает около 700 МБ памяти, поэтому, когда он не нужен, его лучше останавливать.
+Кластер занимает около 700 МБ памяти, из них SPIRE около 110 МБ, поэтому, когда он не нужен, его лучше останавливать.
 Посмотреть, что происходит внутри, удобно через `k9s`.
 
 В CI при каждом пуше кластер создаётся с нуля теми же командами.
@@ -52,6 +52,7 @@ make emulator IN=k8s ID=device-002
 | [network/](network/) | Сеть Calico и настройка очереди событий |
 | [defaults/](defaults/) | Запреты, с которых начинается каждое пространство имён |
 | [pki/](pki/), [system/](system/), [devices/](devices/) | Пространства `ztmq-pki`, `ztmq` и `ztmq-devices` |
+| [spire/](spire/) | SPIRE: удостоверения SPIFFE для сервисов вместо общих паролей |
 | [deploy.sh](deploy.sh) | Сборка образов и применение конфигурации |
 | [signed/](signed/) | Работа из подписанного: Kyverno, Flux, их правила и права |
 | [bench/](bench/) | Копия системы для замера скорости |
@@ -214,6 +215,51 @@ make k8s-up
 ```bash
 kubectl --context k3d-ztmq -n ztmq-pki rollout restart statefulset/step-ca
 ```
+
+## Удостоверения сервисов: SPIFFE
+
+Устройства доказывают, кто они, сертификатом от step-ca. Сервисам кластера удостоверения
+выдаёт SPIRE: сертификат на час с именем `spiffe://ztmq/ns/<пространство>/sa/<аккаунт>`.
+Пароль для этого не нужен: агент SPIRE сам узнаёт, какой под к нему обратился.
+
+```mermaid
+flowchart LR
+    subgraph make [make k8s-up, контейнер без сети]
+        R[Корень SPIFFE<br/>ключ уничтожается]
+    end
+    subgraph spire [spire-system]
+        S[Сервер SPIRE<br/>промежуточный CA]
+        A[Агент на узле]
+        C[CSI-драйвер]
+    end
+    subgraph z [ztmq]
+        P[Под с меткой<br/>ztmq/spiffe]
+    end
+    R -->|подписывает один раз| S
+    A -->|8081, токен узла| S
+    A -->|сокет| C
+    C -->|том CSI| P
+    K[kubelet] -->|какой это под| A
+```
+
+| Что | Где |
+|---|---|
+| Кто какое имя получает | [spire/identities.yaml](spire/identities.yaml) |
+| Корень SPIFFE | ConfigMap `spire-bundle` в `spire-system` |
+| Промежуточный CA SPIRE с ключом | Секрет `spire-upstream` в `spire-system` |
+| Ключ корня SPIFFE | Нигде: уничтожается сразу после подписи |
+
+Промежуточный CA подписывает только имена `spiffe://ztmq/...`, с корнем устройств он не связан.
+Почему так, см. решения 080 и 081 в [журнале](../../docs/decisions.md).
+
+Посмотреть, кто какие удостоверения получает:
+
+```bash
+kubectl --context k3d-ztmq -n spire-system exec spire-server-0 -c spire-server -- /opt/spire/bin/spire-server entry show
+```
+
+Пока удостоверения есть только у тестового пода. Сервисы системы перейдут на них следующими
+шагами, тогда исчезнут секреты `server-issuer` и `renewal-key`.
 
 ## Что запрещено по умолчанию
 

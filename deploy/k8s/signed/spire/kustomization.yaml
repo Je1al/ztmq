@@ -1,0 +1,9 @@
+# SPIRE в подписанном режиме: то же, но кластер проверяет его образы, как и наши.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../spire
+patches:
+  - target: {kind: Namespace, name: spire-system}
+    patch: |-
+      - {op: add, path: /metadata/labels/ztmq~1images, value: signed}

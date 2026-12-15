@@ -59,6 +59,8 @@ coverage.out
 /deploy/k8s/signed/kyverno/*.part
 /deploy/k8s/signed/flux/flux-*.yaml
 /deploy/k8s/signed/flux/*.part
+/deploy/k8s/spire/crds-*.yaml
+/deploy/k8s/spire/*.part
 
 # --- ОС и редакторы ---
 .DS_Store

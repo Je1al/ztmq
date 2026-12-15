@@ -105,6 +105,8 @@ jobs:
           kubectl get events --all-namespaces --sort-by .lastTimestamp | tail -50
           kubectl --namespace ztmq-pki logs step-ca-0 --all-containers --tail 50
           kubectl --namespace ztmq logs broker-0 --all-containers --prefix --tail 50
+          kubectl --namespace spire-system logs spire-server-0 --all-containers --prefix --tail 50
+          kubectl --namespace spire-system logs daemonset/spire-agent --tail 30
 
   # Подписывает образы и конфигурацию кластера, в которой записаны их точные адреса.
   #
@@ -178,6 +180,7 @@ jobs:
           kubectl --namespace kyverno logs deployment/kyverno-admission-controller --tail 80
           kubectl --namespace flux-system describe ocirepository,kustomization
           kubectl --namespace flux-system logs deployment/kustomize-controller --tail 40
+          kubectl --namespace spire-system logs spire-server-0 --all-containers --prefix --tail 50
 
   # Последний шаг. Кластеры следят за тегом main: передвинув его, мы передаём им новую версию.
   # Всё, что не дошло до этого места, остаётся в реестре, но ни один кластер этого не возьмёт.

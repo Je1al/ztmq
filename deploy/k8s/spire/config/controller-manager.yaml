@@ -1,0 +1,26 @@
+# Controller-manager сверяет записи сервера SPIRE с объектами ClusterSPIFFEID в кластере:
+# лишние удаляет, недостающие создаёт. Список того, кто какое имя получает, лежит в git:
+# ../identities.yaml
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ControllerManagerConfig
+clusterName: ztmq
+trustDomain: ztmq
+clusterDomain: cluster.local # иначе ищет сам через DNS, а DNS этому поду закрыт
+spireServerSocketPath: /tmp/spire-server/private/api.sock
+logLevel: info
+metrics:
+  bindAddress: "0" # метрики не нужны
+health:
+  healthProbeBindAddress: 0.0.0.0:8083
+leaderElection:
+  leaderElect: false # экземпляр один
+tlsConfig:
+  minTLSVersion: VersionTLS13
+ignoreNamespaces:
+  - kube-system
+  - kube-public
+  - kube-node-lease
+  - local-path-storage
+  - spire-system
+  - kyverno
+  - flux-system

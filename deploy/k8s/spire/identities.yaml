@@ -1,0 +1,17 @@
+# Кто какое удостоверение SPIFFE получает. Имя строится из пространства имён и служебного
+# аккаунта пода: spiffe://ztmq/ns/ztmq/sa/<аккаунт>. Получить его может только под из
+# пространства ztmq с меткой ztmq/spiffe: "true". Устройства в ztmq-devices удостоверений
+# SPIFFE не получают: у них сертификаты от step-ca.
+# Применяет make k8s-up, когда сервер SPIRE готов: объект проверяет его вебхук.
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: ztmq-services
+spec:
+  spiffeIDTemplate: spiffe://{{ .TrustDomain }}/ns/{{ .PodMeta.Namespace }}/sa/{{ .PodSpec.ServiceAccountName }}
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: ztmq
+  podSelector:
+    matchLabels:
+      ztmq/spiffe: "true"

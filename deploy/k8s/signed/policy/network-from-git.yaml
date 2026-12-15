@@ -34,5 +34,5 @@ spec:
     namespaceSelector:
       matchLabels:
         ztmq/images: signed
-      matchExpressions: # сам Flux и его сетевые правила ставит администратор
-        - {key: kubernetes.io/metadata.name, operator: NotIn, values: [flux-system]}
+      matchExpressions: # Flux и SPIRE вместе с их сетевыми правилами ставит администратор
+        - {key: kubernetes.io/metadata.name, operator: NotIn, values: [flux-system, spire-system]}

@@ -1,0 +1,137 @@
+# Агент SPIRE, по одному на узел. Работает в обычной сети подов, а не в сети узла: так на него
+# действуют сетевые правила, и сервер SPIRE принимает подключения только от агентов.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spire-agent
+---
+# Агент спрашивает kubelet своего узла о подах. С проверкой по частям (KubeletFineGrainedAuthz)
+# для этого достаточно права на nodes/pods. Широкое nodes/proxy, через которое можно и выполнять
+# команды в чужих контейнерах, агенту не дано.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: spire-agent
+rules:
+  - apiGroups: ['']
+    resources: [nodes/pods]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: spire-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: spire-agent
+subjects:
+  - kind: ServiceAccount
+    name: spire-agent
+    namespace: spire-system
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: spire-agent
+spec:
+  selector:
+    matchLabels:
+      app: spire-agent
+  template:
+    metadata:
+      labels:
+        app: spire-agent
+    spec:
+      serviceAccountName: spire-agent
+      # Агент видит процессы всех подов узла: по процессу на другом конце сокета он узнаёт,
+      # какой под к нему обратился.
+      hostPID: true
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: spire-agent
+          image: ghcr.io/spiffe/spire-agent:1.16.1@sha256:9b3cc5ecf69dfb4ae942a5910614600d5ec6aff4a86e1eb71662949bf9a80c7a
+          args: [-config, /run/spire/config/agent.conf]
+          env:
+            - name: MY_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - {name: health, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /ready, port: health}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /live, port: health}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          # Root нужен, чтобы создать сокет в папке узла. Особых прав ядра у него нет.
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /run/spire/config, readOnly: true}
+            - {name: bundle, mountPath: /run/spire/bundle, readOnly: true}
+            - {name: token, mountPath: /var/run/secrets/tokens, readOnly: true}
+            - {name: sockets, mountPath: /run/spire/agent-sockets}
+            - {name: data, mountPath: /run/spire/data}
+      volumes:
+        - name: config
+          configMap:
+            name: spire-agent
+        - name: bundle # корень доверия SPIFFE, создаёт make k8s-up
+          configMap:
+            name: spire-bundle
+        - name: token # токен для сервера SPIRE: другим сервисам он не подойдёт
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: spire-agent
+                  audience: spire-server
+                  expirationSeconds: 7200
+        - name: sockets # отсюда CSI-драйвер подключает сокет в поды
+          hostPath:
+            path: /run/spire/agent-sockets
+            type: DirectoryOrCreate
+        - name: data
+          emptyDir:
+            medium: Memory
+---
+# Агент ходит только к серверу SPIRE, к kubelet своего узла и в DNS, чтобы найти узел по имени.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: spire-agent
+spec:
+  podSelector:
+    matchLabels:
+      app: spire-agent
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: spire-server
+      ports:
+        - port: 8081
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - ports:
+        - port: 10250 # kubelet живёт в сети узла, поэтому без отбора по подам

@@ -1,0 +1,39 @@
+# Под, который ждёт от агента SPIRE своё удостоверение и печатает его, как только получит. Соблюдает строгие правила:
+# сокет агента приходит томом CSI, а не папкой узла. Программа - клиент из образа агента SPIRE.
+# Имя, метку и аккаунт подставляет test-spire.sh.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: spiffe-check
+  labels:
+    ztmq/spiffe: "true"
+spec:
+  serviceAccountName: spiffe-check
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 0
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: fetch
+      image: ghcr.io/spiffe/spire-agent:1.16.1@sha256:9b3cc5ecf69dfb4ae942a5910614600d5ec6aff4a86e1eb71662949bf9a80c7a
+      command: [/opt/spire/bin/spire-agent, api, watch, -socketPath, /spiffe-workload-api/spire-agent.sock]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {memory: 64Mi}
+      volumeMounts:
+        - {name: spiffe, mountPath: /spiffe-workload-api, readOnly: true}
+  volumes:
+    - name: spiffe
+      csi:
+        driver: csi.spiffe.io
+        readOnly: true

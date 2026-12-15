@@ -1,0 +1,11 @@
+# Агенту SPIRE и CSI-драйверу нужен доступ к узлу: агент видит процессы всех подов узла, чтобы
+# узнать, кто к нему обратился, а драйвер подключает сокет агента в поды. Строгий уровень это
+# запрещает, поэтому здесь привилегированный, как у сети кластера в kube-system. Сервер SPIRE
+# и controller-manager соблюдают строгие правила сами, см. их securityContext.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spire-system
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/enforce-version: v1.35

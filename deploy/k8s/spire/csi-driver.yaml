@@ -1,0 +1,93 @@
+# CSI-драйвер SPIFFE подключает сокет агента в поды как обычный том. Строгий уровень защиты
+# запрещает подам папки узла, но разрешает тома CSI: так сервисы в ztmq получают удостоверения,
+# не теряя строгих правил. Сам драйвер монтирует тома на узле, поэтому он привилегированный.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spiffe-csi-driver
+automountServiceAccountToken: false # к API кластера драйвер не обращается
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: csi.spiffe.io
+spec:
+  attachRequired: false # тома только встроенные в под, подключать заранее нечего
+  podInfoOnMount: true # драйвер проверяет, что том запрошен как встроенный
+  fsGroupPolicy: None # права на сокет не меняются: подключаться к нему может любой процесс
+  volumeLifecycleModes: [Ephemeral]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: spiffe-csi-driver
+spec:
+  selector:
+    matchLabels:
+      app: spiffe-csi-driver
+  template:
+    metadata:
+      labels:
+        app: spiffe-csi-driver
+    spec:
+      serviceAccountName: spiffe-csi-driver
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: spiffe-csi-driver
+          image: ghcr.io/spiffe/spiffe-csi-driver:0.4.0@sha256:c8852e1fd48421aae805847abb083abf50e709bce373476ef1bb86e6039f73a4
+          args:
+            - -workload-api-socket-dir=/spire-agent-socket
+            - -csi-socket-path=/spiffe-csi/csi.sock
+          env:
+            - name: MY_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            privileged: true # монтирование в чужие поды
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - {name: agent-socket, mountPath: /spire-agent-socket, readOnly: true}
+            - {name: csi-socket, mountPath: /spiffe-csi}
+            - {name: mountpoints, mountPath: /var/lib/kubelet/pods, mountPropagation: Bidirectional}
+        # Сообщает kubelet, что на узле есть драйвер csi.spiffe.io.
+        - name: node-driver-registrar
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.18.1@sha256:f847fb218cdf1d0f0fa79772ca6f46e11d25635eb49c06efb5dccd00b5245ef5
+          args:
+            - -csi-address=/spiffe-csi/csi.sock
+            - -kubelet-registration-path=/var/lib/kubelet/plugins/csi.spiffe.io/csi.sock
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: csi-socket, mountPath: /spiffe-csi}
+            - {name: registration, mountPath: /registration}
+      volumes:
+        - name: agent-socket
+          hostPath:
+            path: /run/spire/agent-sockets
+            type: DirectoryOrCreate
+        - name: csi-socket
+          hostPath:
+            path: /var/lib/kubelet/plugins/csi.spiffe.io
+            type: DirectoryOrCreate
+        - name: mountpoints
+          hostPath:
+            path: /var/lib/kubelet/pods
+            type: Directory
+        - name: registration
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+            type: Directory

@@ -234,6 +234,17 @@ $(CALICO):
 	echo "$(CALICO_SUM)  $@.part" | shasum -a 256 -c
 	mv $@.part $@
 
+# Описания объектов SPIFFE для controller-manager SPIRE: их нет в одном файле, скачиваем три.
+SPIRE_CRDS := deploy/k8s/spire/crds-v0.7.1.yaml
+SPIRE_CRDS_SUM := 6c9b37a3b73d8427465ba4a9f032481a808718807ce038cd0e9b7336eb4f776d
+
+$(SPIRE_CRDS):
+	for crd in clusterspiffeids clusterfederatedtrustdomains clusterstaticentries; do \
+	  curl -fsSL https://raw.githubusercontent.com/spiffe/spire-controller-manager/v0.7.1/config/crd/bases/spire.spiffe.io_$$crd.yaml || exit 1; \
+	done > $@.part
+	echo "$(SPIRE_CRDS_SUM)  $@.part" | shasum -a 256 -c
+	mv $@.part $@
+
 # local - собрать образы из кода; signed - кластер сам берёт последнюю конфигурацию, которую наш CI
 # проверил и подписал, и запускает только подписанные образы
 IMAGES ?= local
@@ -259,7 +270,7 @@ $(FLUX):
 # Какую подписанную конфигурацию брать: тег в реестре
 CONFIG ?= main
 
-k8s-up: $(CALICO) $(if $(filter signed,$(IMAGES)),$(KYVERNO) $(FLUX)) ## Создать или запустить кластер Kubernetes со всей системой
+k8s-up: $(CALICO) $(SPIRE_CRDS) $(if $(filter signed,$(IMAGES)),$(KYVERNO) $(FLUX)) ## Создать или запустить кластер Kubernetes со всей системой
 	@command -v k3d > /dev/null || { echo "Нужен k3d: brew install k3d" >&2; exit 1; }
 	@if k3d cluster get ztmq > /dev/null 2>&1; then k3d cluster start ztmq; \
 	  else k3d cluster create --config deploy/k8s/cluster.yaml; fi
@@ -270,7 +281,9 @@ k8s-up: $(CALICO) $(if $(filter signed,$(IMAGES)),$(KYVERNO) $(FLUX)) ## Соз�
 	$(K8S) -n kube-system wait --for=condition=Available deployment/coredns --timeout=180s
 	$(K8S) wait --for=condition=Ready node --all --timeout=120s
 	@if [ $(IMAGES) = signed ]; then bash deploy/k8s/signed/install.sh $(CONFIG); else bash deploy/k8s/deploy.sh; fi
+	@bash deploy/k8s/spire/install.sh $(IMAGES)
 	@bash deploy/k8s/pki/bootstrap.sh
+	@bash deploy/k8s/spire/install.sh identities
 	@if [ $(IMAGES) = signed ]; then $(K8S) -n flux-system wait --for=condition=Ready ocirepository/ztmq kustomization/ztmq --timeout=600s; fi
 	$(K8S) -n ztmq-pki rollout status statefulset/step-ca --timeout=600s
 	$(K8S) -n ztmq rollout status statefulset/broker --timeout=600s
@@ -304,12 +317,14 @@ bench-k8s: up k8s-up ## Сравнить скорость в Docker Compose и K
 	bash deploy/k8s/bench/run.sh $(BENCH_ARGS) > docs/measurements/k8s-raw.json
 	docker run --rm -i ztmq-emulator bench_report.py < docs/measurements/k8s-raw.json > docs/measurements/k8s.md
 
-test-k8s: ## Проверить кластер: запреты, CA и всю систему
+test-k8s: ## Проверить кластер: запреты, CA, удостоверения SPIFFE и всю систему
 	@bash deploy/k8s/tests/test-cluster.sh
 	@bash deploy/k8s/tests/test-pki.sh
+	@bash deploy/k8s/tests/test-spire.sh
 	@bash deploy/k8s/tests/test-system.sh
 
 # Кластер должен быть запущен как make k8s-up IMAGES=signed
-test-signed: ## Проверить подписи образов и работу по конфигурации из git
+test-signed: ## Проверить подписи образов, удостоверения SPIFFE и работу по конфигурации из git
 	@bash deploy/k8s/tests/test-signed.sh
+	@bash deploy/k8s/tests/test-spire.sh
 	@bash deploy/k8s/tests/test-gitops.sh

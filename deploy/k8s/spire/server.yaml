@@ -1,0 +1,225 @@
+# Сервер SPIRE и controller-manager в одном поде: они общаются через сокет управления, который
+# наружу не виден.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: spire-server
+---
+# Сервер проверяет токены агентов через API кластера и читает узлы и поды, к которым они
+# привязаны. Controller-manager следит за подами и объектами SPIFFE и обновляет корень доверия
+# своего вебхука. Больше ничего менять им не нужно.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: spire-server
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: ['']
+    resources: [nodes, pods, namespaces, endpoints]
+    verbs: [get, list, watch]
+  - apiGroups: [spire.spiffe.io]
+    resources: [clusterspiffeids, clusterfederatedtrustdomains, clusterstaticentries]
+    verbs: [get, list, watch]
+  - apiGroups: [spire.spiffe.io]
+    resources: [clusterspiffeids/status, clusterfederatedtrustdomains/status, clusterstaticentries/status]
+    verbs: [get, patch, update]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingwebhookconfigurations]
+    verbs: [list, watch]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingwebhookconfigurations]
+    resourceNames: [spire-controller-manager-webhook]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: spire-server
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: spire-server
+subjects:
+  - kind: ServiceAccount
+    name: spire-server
+    namespace: spire-system
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spire-server
+spec:
+  selector:
+    app: spire-server
+  ports:
+    - name: grpc
+      port: 8081
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spire-controller-manager-webhook-service
+spec:
+  selector:
+    app: spire-server
+  ports:
+    - name: webhook
+      port: 443
+      targetPort: 9443
+---
+# Проверяет объекты ClusterSPIFFEID до того, как кластер их примет. Корень доверия (caBundle)
+# вписывает сам controller-manager: его сертификат выдаёт SPIRE.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: spire-controller-manager-webhook
+webhooks:
+  - name: vclusterspiffeid.kb.io
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service:
+        name: spire-controller-manager-webhook-service
+        namespace: spire-system
+        path: /validate-spire-spiffe-io-v1alpha1-clusterspiffeid
+    failurePolicy: Fail
+    rules:
+      - apiGroups: [spire.spiffe.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [clusterspiffeids]
+    sideEffects: None
+  - name: vclusterfederatedtrustdomain.kb.io
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service:
+        name: spire-controller-manager-webhook-service
+        namespace: spire-system
+        path: /validate-spire-spiffe-io-v1alpha1-clusterfederatedtrustdomain
+    failurePolicy: Fail
+    rules:
+      - apiGroups: [spire.spiffe.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [clusterfederatedtrustdomains]
+    sideEffects: None
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: spire-server
+spec:
+  serviceName: spire-server
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spire-server
+  template:
+    metadata:
+      labels:
+        app: spire-server
+    spec:
+      serviceAccountName: spire-server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: spire-server
+          image: ghcr.io/spiffe/spire-server:1.16.1@sha256:8b10b89e4bde50ffb6ea9c0881e0a9de43d44cbfab597ef438c864801a2bafff
+          args: [-config, /run/spire/config/server.conf]
+          ports:
+            - {name: grpc, containerPort: 8081}
+            - {name: health, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /ready, port: health}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /live, port: health}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          securityContext: &restricted
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 20m, memory: 48Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /run/spire/config, readOnly: true}
+            - {name: upstream, mountPath: /run/spire/upstream, readOnly: true}
+            - {name: data, mountPath: /run/spire/data}
+            - {name: admin-socket, mountPath: /tmp/spire-server/private}
+        - name: controller-manager
+          image: ghcr.io/spiffe/spire-controller-manager:0.7.1@sha256:0208ba1507bb1c9fc9f02a417b6018e2d34ec5a54d6882e4f8b08fff510e3a35
+          args: [--config=/run/spire/config/controller-manager.yaml]
+          ports:
+            - {name: webhook, containerPort: 9443}
+            - {name: healthz, containerPort: 8083}
+          readinessProbe:
+            httpGet: {path: /readyz, port: healthz}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: healthz}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          securityContext: *restricted
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /run/spire/config, readOnly: true}
+            - {name: tmp, mountPath: /tmp} # здесь сертификат вебхука
+            - {name: admin-socket, mountPath: /tmp/spire-server/private, readOnly: true}
+      volumes:
+        - name: config
+          configMap:
+            name: spire-server
+        - name: upstream # ключ вышестоящего CA, создаёт make k8s-up
+          secret:
+            secretName: spire-upstream
+            defaultMode: 0440
+        - name: admin-socket
+          emptyDir:
+            medium: Memory
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 64Mi
+---
+# Агенты подключаются к серверу, API кластера проверяет объекты SPIFFE через вебхук. Сервер
+# обращается только к API кластера.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: spire-server
+spec:
+  podSelector:
+    matchLabels:
+      app: spire-server
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: spire-agent
+      ports:
+        - port: 8081
+    - ports:
+        - port: 9443 # API кластера живёт в сети узла, поэтому без отбора по подам
+  egress:
+    - ports:
+        - port: 6443 # API кластера
