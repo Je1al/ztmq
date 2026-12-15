@@ -1,0 +1,13 @@
+# Под, который проходит Pod Security restricted, но с образом без нашей подписи.
+# Его должна отклонить проверка подписи (Kyverno), сцена 6 демонстрации.
+apiVersion: v1
+kind: Pod
+metadata: {name: unsigned, namespace: ztmq}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: shell
+      image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+      command: [sleep, "600"]
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}

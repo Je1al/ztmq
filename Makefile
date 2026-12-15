@@ -52,7 +52,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s ca emulator watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -78,8 +78,8 @@ certs: ca ## Выпустить недостающие сертификаты н
 	$(COMPOSE) up -d --wait --build identity
 	@cat $(DEVICES:%=deploy/certs/devices/%/tls.crt) $(OPERATORS:%=deploy/certs/operators/%/tls.crt) | $(ENROLL)
 
-emulator: ## Запустить эмулятор: make emulator ID=device-002, остановка Ctrl+C
-	$(CLIENT) device.py --host mosquitto --certs /certs --id $(ID)
+emulator: ## Запустить эмулятор: make emulator ID=device-002 [COUNT=3], остановка Ctrl+C
+	$(CLIENT) device.py --host mosquitto --certs /certs --id $(ID) $(if $(COUNT),--count $(COUNT))
 
 watch: ## Показывать телеметрию всех устройств от имени оператора
 	$(CLIENT) console.py --host mosquitto --certs /certs --id operator-1 watch
@@ -287,6 +287,15 @@ k8s-down: ## Остановить кластер, данные сохраняю�
 
 k8s-delete: ## Удалить кластер вместе со всеми данными
 	k3d cluster delete ztmq
+
+# Сцены 1-5 идут в Docker Compose (make up), 6-7 в кластере (make k8s-up IMAGES=signed).
+# Нужен agg: brew install agg. Записи в deploy/demo/out, они в git не попадают.
+SCENES ?= 1-mtls 2-topics 3-trust 4-revoke 5-theft
+demo: ## Записать сцены демонстрации: make demo [SCENES="6-signed 7-gitops"]
+	@$(COMPOSE) build -q emulator
+	@mkdir -p deploy/demo/out
+	@for s in $(SCENES); do echo "Запись: $$s"; python3 deploy/demo/record.py $$s deploy/demo/out/$$s.cast || exit 1; done
+	@bash deploy/demo/render.sh deploy/demo/out
 
 # Занимает около 18 минут. Обе системы работают одновременно, генератор нагружает их по очереди.
 # Короткая проверка: make bench-k8s BENCH_ARGS='--repeats 1 --duration 1'

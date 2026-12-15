@@ -1,0 +1,10 @@
+# Сетевое правило, которое открывает пространству ztmq всё. Создавать сетевые правила может
+# только Flux из подписанной конфигурации, поэтому кластер его отклонит. Сцена 7 демонстрации.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: backdoor, namespace: ztmq}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: [{}]
+  egress: [{}]

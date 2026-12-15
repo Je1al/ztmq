@@ -66,3 +66,6 @@ coverage.out
 !.vscode/extensions.json
 .idea/
 *.swp
+
+# Записи демонстрации: make demo, большие файлы
+/deploy/demo/out/
