@@ -106,11 +106,13 @@ jobs:
           kubectl --namespace ztmq-pki logs step-ca-0 --all-containers --tail 50
           kubectl --namespace ztmq logs broker-0 --all-containers --prefix --tail 50
 
-  # Подпись значит «этот образ собран из main и прошёл все проверки». Ключа нет: Sigstore выдаёт
+  # Подписывает образы и конфигурацию кластера, в которой записаны их точные адреса.
+  #
+  # Подпись значит «собрано из main и прошло все проверки». Ключа нет: Sigstore выдаёт
   # сертификат на несколько минут именно этому заданию, а запись о подписи остаётся в открытом
   # журнале.
   sign:
-    name: Подписать образы
+    name: Подписать образы и конфигурацию
     needs: [policy, integration, images, kubernetes]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -118,31 +120,42 @@ jobs:
       contents: read
       packages: write
       id-token: write # удостоверение задания для Sigstore, есть только здесь
+    outputs:
+      config: ${{ steps.sign.outputs.config }}
     env:
       REFS: ${{ needs.images.outputs.refs }}
     steps:
-      - name: Установить cosign
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Установить flux и cosign
         run: |
+          curl -fsSLo /tmp/flux.tar.gz https://github.com/fluxcd/flux2/releases/download/v2.10.2/flux_2.10.2_linux_amd64.tar.gz
+          echo "bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544  /tmp/flux.tar.gz" | sha256sum --check
+          sudo tar -xzf /tmp/flux.tar.gz -C /usr/local/bin flux
           curl -fsSLo /tmp/cosign https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64
           echo "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6  /tmp/cosign" | sha256sum --check
           sudo install /tmp/cosign /usr/local/bin/cosign
       - name: Подписать и проверить подпись
+        id: sign
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
-          for ref in $(jq -r '.[]' <<< "$REFS"); do
+          config=$(bash deploy/k8s/signed/publish-config.sh ghcr.io/je1al/ztmq "$GITHUB_SHA" "$REFS")
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+          for ref in $(jq -r '.[]' <<< "$REFS") "$config"; do
             cosign sign --yes "$ref"
             cosign verify "$ref" \
               --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
-            # Тег main всегда указывает на последний подписанный образ.
-            docker buildx imagetools create --tag "${ref%@*}:main" "$ref"
+            echo "подписано: $ref"
           done
 
-  # Новый кластер запускается только из того, что подписано шагом выше, и пробует обойти запрет.
+  # Новый кластер разворачивается сам из конфигурации, подписанной шагом выше. Проверяем, что
+  # обойти подписи и изменить его в обход git нельзя.
   signed:
-    name: Только подписанные образы
+    name: Кластер из подписанного
     needs: sign
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -155,7 +168,7 @@ jobs:
           curl -fsSLo /tmp/k3d https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64
           echo "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  /tmp/k3d" | sha256sum --check
           sudo install /tmp/k3d /usr/local/bin/k3d
-      - run: make k8s-up IMAGES=signed
+      - run: make k8s-up IMAGES=signed CONFIG=${{ github.sha }}
       - run: make test-signed
       - name: Логи при ошибке
         if: failure()
@@ -163,3 +176,35 @@ jobs:
           kubectl get pods --all-namespaces --output wide
           kubectl get events --all-namespaces --sort-by .lastTimestamp | tail -50
           kubectl --namespace kyverno logs deployment/kyverno-admission-controller --tail 80
+          kubectl --namespace flux-system describe ocirepository,kustomization
+          kubectl --namespace flux-system logs deployment/kustomize-controller --tail 40
+
+  # Последний шаг. Кластеры следят за тегом main: передвинув его, мы передаём им новую версию.
+  # Всё, что не дошло до этого места, остаётся в реестре, но ни один кластер этого не возьмёт.
+  release:
+    name: Передать кластерам
+    needs: [images, sign, signed]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    env:
+      REFS: ${{ needs.images.outputs.refs }}
+      CONFIG: ${{ needs.sign.outputs.config }}
+    steps:
+      - name: Установить flux
+        run: |
+          curl -fsSLo /tmp/flux.tar.gz https://github.com/fluxcd/flux2/releases/download/v2.10.2/flux_2.10.2_linux_amd64.tar.gz
+          echo "bb8d4e122bbd22224ecbbd519e0ef65d74e2468410f4293ad56926d1db769544  /tmp/flux.tar.gz" | sha256sum --check
+          sudo tar -xzf /tmp/flux.tar.gz -C /usr/local/bin flux
+      - name: Передвинуть тег main
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+          # Образы раньше конфигурации, которая на них ссылается. Подпись привязана к контрольной
+          # сумме, поэтому проверяем, что под тегом оказалось ровно то, что подписано.
+          for ref in $(jq -r '.[]' <<< "$REFS") "$CONFIG"; do
+            flux tag artifact "oci://$ref" --tag main
+            test "$(docker buildx imagetools inspect "${ref%@*}:main" --format '{{.Manifest.Digest}}')" = "${ref#*@}"
+          done

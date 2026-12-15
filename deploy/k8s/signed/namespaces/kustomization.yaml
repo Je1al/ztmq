@@ -1,0 +1,12 @@
+# Пространства имён создаёт администратор, а не конвейер. Метки на них включают строгий уровень
+# защиты и проверку подписей, и конвейер не должен уметь их снять.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../pki/namespace.yaml
+  - ../../system/namespace.yaml
+  - ../../devices/namespace.yaml
+patches:
+  - target: {kind: Namespace}
+    patch: |-
+      - {op: add, path: /metadata/labels/ztmq~1images, value: signed}

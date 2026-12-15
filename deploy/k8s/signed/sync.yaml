@@ -1,0 +1,36 @@
+# Откуда кластер берёт конфигурацию. Раз в минуту проверяет, нет ли новой, и не изменил ли кто-то
+# кластер вручную.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: ztmq
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: oci://ghcr.io/je1al/ztmq/config
+  ref:
+    tag: main # CI передвигает его, когда конфигурация прошла все проверки
+  verify: # без подписи нашего CI из ветки main конфигурация не принимается
+    provider: cosign
+    matchOIDCIdentity:
+      - issuer: ^https://token[.]actions[.]githubusercontent[.]com$
+        subject: ^https://github[.]com/Je1al/ztmq/[.]github/workflows/ci[.]yml@refs/heads/main$
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ztmq
+  namespace: flux-system
+spec:
+  interval: 1m
+  retryInterval: 30s
+  timeout: 5m
+  suspend: false
+  sourceRef:
+    kind: OCIRepository
+    name: ztmq
+  path: ./
+  prune: true # что убрано из конфигурации, убирается и из кластера
+  deletionPolicy: Orphan # но удаление самого Flux систему не удаляет
+  wait: true
+  serviceAccountName: ztmq-deployer

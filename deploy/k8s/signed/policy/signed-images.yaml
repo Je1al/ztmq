@@ -1,6 +1,6 @@
 # Под создаётся, только если каждый его образ:
 #   наш, и его подписал CI этого репозитория из ветки main. CI подписывает после всех проверок;
-#   step-ca, и его подписали авторы;
+#   step-ca или Flux, и их подписали авторы;
 #   или OPA с точной контрольной суммой: подписи у неё нет.
 # Обновление OPA меняется сразу здесь и в ../../system/broker.yaml.
 apiVersion: policies.kyverno.io/v1
@@ -50,10 +50,19 @@ spec:
               issuer: https://token.actions.githubusercontent.com
         ctlog:
           url: https://rekor.sigstore.dev
+    - name: flux
+      cosign:
+        keyless:
+          identities:
+            - subject: https://github.com/fluxcd/gha-workflows/.github/workflows/controller-release.yaml@refs/tags/v0.17.0
+              issuer: https://token.actions.githubusercontent.com
+        ctlog:
+          url: https://rekor.sigstore.dev
   validations:
     - message: образ не подписан тем, кому мы доверяем
       expression: >-
         (images.containers + images.initContainers + images.ephemeralContainers).all(image,
           image.startsWith('ghcr.io/je1al/ztmq/') ? verifyImageSignatures(image, [attestors.ztmq]) > 0 :
           image.matches('^(docker[.]io/)?smallstep/step-ca[:@]') ? verifyImageSignatures(image, [attestors.smallstep]) > 0 :
+          image.matches('^ghcr[.]io/fluxcd/(source|kustomize)-controller[:@]') ? verifyImageSignatures(image, [attestors.flux]) > 0 :
           image.matches('^(docker[.]io/)?openpolicyagent/opa:1[.]23[.]2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3$'))

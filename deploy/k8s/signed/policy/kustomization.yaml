@@ -4,3 +4,4 @@ kind: Kustomization
 resources:
   - signed-images.yaml
   - always-checked.yaml
+  - network-from-git.yaml

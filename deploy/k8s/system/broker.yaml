@@ -109,6 +109,7 @@ spec:
             - --log-level=error
             - --skip-version-check
             - --authorization=basic
+            - --watch # новая политика действует сразу; если в ней ошибка, остаётся прежняя
             - --ignore=.* # служебные папки, которые Kubernetes создаёт рядом с файлами политик
             - /policies
           securityContext: *limits

@@ -1,0 +1,143 @@
+# Сами программы Flux могут работать только со своим пространством имён.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: flux
+  namespace: flux-system
+rules:
+  - apiGroups: [source.toolkit.fluxcd.io, kustomize.toolkit.fluxcd.io]
+    resources: ['*']
+    verbs: ['*']
+  - apiGroups: ['']
+    resources: [configmaps, secrets, serviceaccounts]
+    verbs: [get, list, watch]
+  - apiGroups: ['']
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: flux
+  namespace: flux-system
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: flux}
+subjects:
+  - {kind: ServiceAccount, name: source-controller, namespace: flux-system}
+  - {kind: ServiceAccount, name: kustomize-controller, namespace: flux-system}
+---
+# Конфигурацию kustomize-controller применяет от имени этой учётной записи. Ей нельзя читать
+# секреты, менять пространства имён и правила проверки подписей: иначе тот, кто взломает
+# конвейер, первым делом отключил бы защиту.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ztmq-deployer
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: act-as-deployer
+  namespace: flux-system
+rules:
+  - apiGroups: ['']
+    resources: [serviceaccounts]
+    resourceNames: [ztmq-deployer]
+    verbs: [impersonate]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: act-as-deployer
+  namespace: flux-system
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: act-as-deployer}
+subjects:
+  - {kind: ServiceAccount, name: kustomize-controller, namespace: flux-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ztmq-deployer
+  namespace: ztmq
+rules:
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    verbs: &manage [get, list, watch, create, patch, update, delete]
+  - apiGroups: ['']
+    resources: [services, configmaps, serviceaccounts]
+    verbs: *manage
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: *manage
+  - apiGroups: ['']
+    resources: [pods] # только смотреть, готова ли система
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ztmq-deployer
+  namespace: ztmq
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ztmq-deployer}
+subjects:
+  - {kind: ServiceAccount, name: ztmq-deployer, namespace: flux-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ztmq-deployer
+  namespace: ztmq-pki
+rules:
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    verbs: &manage [get, list, watch, create, patch, update, delete]
+  - apiGroups: ['']
+    resources: [services, configmaps, serviceaccounts]
+    verbs: *manage
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: *manage
+  - apiGroups: ['']
+    resources: [pods] # только смотреть, готова ли система
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ztmq-deployer
+  namespace: ztmq-pki
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ztmq-deployer}
+subjects:
+  - {kind: ServiceAccount, name: ztmq-deployer, namespace: flux-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ztmq-deployer
+  namespace: ztmq-devices
+rules:
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    verbs: &manage [get, list, watch, create, patch, update, delete]
+  - apiGroups: ['']
+    resources: [services, configmaps, serviceaccounts]
+    verbs: *manage
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: *manage
+  - apiGroups: ['']
+    resources: [pods] # только смотреть, готова ли система
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ztmq-deployer
+  namespace: ztmq-devices
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ztmq-deployer}
+subjects:
+  - {kind: ServiceAccount, name: ztmq-deployer, namespace: flux-system}

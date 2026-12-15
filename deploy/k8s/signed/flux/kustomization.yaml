@@ -1,0 +1,50 @@
+# Flux следит за подписанной конфигурацией в реестре и приводит к ней кластер. Из семи его программ
+# нужны две. Права, которые он просит по умолчанию (администратор кластера и чтение всех
+# секретов), заменены своими: rbac.yaml. Файл flux-*.yaml скачивает make k8s-up IMAGES=signed.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux-v2.10.2.yaml
+  - rbac.yaml
+  - network.yaml
+images: # версия та же, но закреплена по дайджесту: тег могут передвинуть
+  - name: ghcr.io/fluxcd/source-controller
+    digest: sha256:bd319b86a104e1e9ead3b72031f6c34effb667d05392e5ac6dda2b3ada53637d
+  - name: ghcr.io/fluxcd/kustomize-controller
+    digest: sha256:1602681c9415de22d3dd9164b9e12713716e82856e1010c383b5f6dd3d5ccf4d
+patches:
+  - target: {kind: (Deployment|ServiceAccount|Service), name: "((helm|image-automation|image-reflector|notification)-controller|source-watcher|webhook-receiver)"}
+    patch: &delete |-
+      apiVersion: any
+      kind: any
+      metadata: {name: any}
+      $patch: delete
+  - target: {kind: ClusterRoleBinding}
+    patch: *delete
+  - target: {kind: ClusterRole}
+    patch: *delete
+  - target: {kind: NetworkPolicy, name: "allow-.*"}
+    patch: *delete
+  - target: {kind: CustomResourceDefinition, name: ".*[.](helm|image|notification|source[.]extensions)[.].*"}
+    patch: *delete
+  - target: {kind: Namespace}
+    patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: flux-system
+        labels:
+          pod-security.kubernetes.io/enforce: restricted
+          pod-security.kubernetes.io/enforce-version: v1.35
+          ztmq/images: signed # подпись самих программ Flux тоже проверяется
+  - target: {kind: Deployment}
+    patch: |-
+      - {op: replace, path: /spec/template/spec/containers/0/resources/limits/memory, value: 256Mi}
+      - {op: replace, path: /spec/template/spec/containers/0/args/0, value: --events-addr=}
+      # Смотрит только на объекты в своём пространстве имён.
+      - {op: replace, path: /spec/template/spec/containers/0/args/1, value: --watch-all-namespaces=false}
+  - target: {kind: Deployment, name: kustomize-controller}
+    patch: |-
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --no-remote-bases=true}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --no-cross-namespace-refs=true}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --default-service-account=ztmq-deployer}

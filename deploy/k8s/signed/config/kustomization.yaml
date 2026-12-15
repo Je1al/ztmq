@@ -1,0 +1,15 @@
+# То, что кластер получает сам: вся система без пространств имён. CI собирает это
+# в артефакт, подписывает и публикует: ../publish-config.sh
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../pki
+  - ../../system
+  - ../../devices
+patches:
+  - target: {kind: Namespace}
+    patch: |-
+      apiVersion: v1
+      kind: Namespace
+      metadata: {name: any}
+      $patch: delete

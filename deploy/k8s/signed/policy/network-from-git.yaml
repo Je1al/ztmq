@@ -1,0 +1,38 @@
+# Flux возвращает на место только те объекты, которые есть в конфигурации. Новое сетевое разрешение,
+# добавленное вручную, он бы не заметил. Поэтому в наших пространствах имён разрешения создаёт
+# и меняет только он, а значит, только через проверенную и подписанную конфигурацию.
+# Удалить можно: это лишь закрывает доступ, и Flux вернёт правило сам.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: network-from-git
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [networkpolicies]
+      # Есть и другие виды правил, в том числе сразу на весь кластер. Мы ими не пользуемся.
+      - apiGroups: [crd.projectcalico.org, policy.networking.k8s.io]
+        apiVersions: ['*']
+        operations: [CREATE, UPDATE]
+        resources: [networkpolicies, globalnetworkpolicies, clusternetworkpolicies]
+  validations:
+    - message: сетевые правила здесь меняются только через git
+      expression: request.userInfo.username == 'system:serviceaccount:flux-system:ztmq-deployer'
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: network-from-git
+spec:
+  policyName: network-from-git
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        ztmq/images: signed
+      matchExpressions: # сам Flux и его сетевые правила ставит администратор
+        - {key: kubernetes.io/metadata.name, operator: NotIn, values: [flux-system]}

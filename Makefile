@@ -234,7 +234,8 @@ $(CALICO):
 	echo "$(CALICO_SUM)  $@.part" | shasum -a 256 -c
 	mv $@.part $@
 
-# Образы: local - собрать из кода, signed - запускать только подписанные нашим CI
+# local - собрать образы из кода; signed - кластер сам берёт последнюю конфигурацию, которую наш CI
+# проверил и подписал, и запускает только подписанные образы
 IMAGES ?= local
 ifeq ($(filter $(IMAGES),local signed),)
 $(error IMAGES: нужно local или signed, а не "$(IMAGES)")
@@ -247,7 +248,18 @@ $(KYVERNO):
 	echo "$(KYVERNO_SUM)  $@.part" | shasum -a 256 -c
 	mv $@.part $@
 
-k8s-up: $(CALICO) $(if $(filter signed,$(IMAGES)),$(KYVERNO)) ## Создать или запустить кластер Kubernetes со всей системой
+FLUX := deploy/k8s/signed/flux/flux-v2.10.2.yaml
+FLUX_SUM := 428a968ef6b2bcb3c2b9b99ec03add8cf2384374c2df3fedb2e8c32e3c8fc374
+
+$(FLUX):
+	curl -fsSL -o $@.part https://github.com/fluxcd/flux2/releases/download/v2.10.2/install.yaml
+	echo "$(FLUX_SUM)  $@.part" | shasum -a 256 -c
+	mv $@.part $@
+
+# Какую подписанную конфигурацию брать: тег в реестре
+CONFIG ?= main
+
+k8s-up: $(CALICO) $(if $(filter signed,$(IMAGES)),$(KYVERNO) $(FLUX)) ## Создать или запустить кластер Kubernetes со всей системой
 	@command -v k3d > /dev/null || { echo "Нужен k3d: brew install k3d" >&2; exit 1; }
 	@if k3d cluster get ztmq > /dev/null 2>&1; then k3d cluster start ztmq; \
 	  else k3d cluster create --config deploy/k8s/cluster.yaml; fi
@@ -257,9 +269,9 @@ k8s-up: $(CALICO) $(if $(filter signed,$(IMAGES)),$(KYVERNO)) ## Создать 
 	$(K8S) -n kube-system rollout status daemonset/calico-node --timeout=900s
 	$(K8S) -n kube-system wait --for=condition=Available deployment/coredns --timeout=180s
 	$(K8S) wait --for=condition=Ready node --all --timeout=120s
-	@if [ $(IMAGES) = signed ]; then bash deploy/k8s/signed/install.sh && SIGNED=1 bash deploy/k8s/deploy.sh deploy/k8s/signed; \
-	  else bash deploy/k8s/deploy.sh; fi
+	@if [ $(IMAGES) = signed ]; then bash deploy/k8s/signed/install.sh $(CONFIG); else bash deploy/k8s/deploy.sh; fi
 	@bash deploy/k8s/pki/bootstrap.sh
+	@if [ $(IMAGES) = signed ]; then $(K8S) -n flux-system wait --for=condition=Ready ocirepository/ztmq kustomization/ztmq --timeout=600s; fi
 	$(K8S) -n ztmq-pki rollout status statefulset/step-ca --timeout=600s
 	$(K8S) -n ztmq rollout status statefulset/broker --timeout=600s
 	@$(MAKE) --no-print-directory k8s-certs IN=k8s
@@ -289,5 +301,6 @@ test-k8s: ## Проверить кластер: запреты, CA и всю с�
 	@bash deploy/k8s/tests/test-system.sh
 
 # Кластер должен быть запущен как make k8s-up IMAGES=signed
-test-signed: ## Проверить, что запускаются только подписанные образы
+test-signed: ## Проверить подписи образов и работу по конфигурации из git
 	@bash deploy/k8s/tests/test-signed.sh
+	@bash deploy/k8s/tests/test-gitops.sh
