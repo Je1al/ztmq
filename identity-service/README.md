@@ -127,6 +127,7 @@ device-002  ОТОЗВАН    7e219ce2f9d4  2026-12-13 23:20:42  0              
 | [internal/registry/](internal/registry/) | Правила реестра, без сети и часов |
 | [internal/service/](internal/service/) | Команды оператора, приём обновлений, хранение, передача в OPA |
 | [internal/spiffe/](internal/spiffe/) | mTLS к OPA по удостоверениям SPIFFE и проверка её имени |
+| [internal/keypair/](internal/keypair/) | Свои сертификат и ключ: читаются при каждом подключении, пока файлы меняют, работает прежняя пара |
 | [internal/ca/](internal/ca/) | Запрос сертификата у step-ca |
 
 OPA по умолчанию рядом, на Unix-сокете `/run/opa/opa.sock`, как в Docker Compose. В Kubernetes

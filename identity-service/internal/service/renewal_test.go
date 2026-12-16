@@ -138,7 +138,7 @@ func newRenewalFixture(t *testing.T) *renewalFixture {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	config := TLSConfig(filepath.Join(f.certs, "tls.crt"), filepath.Join(f.certs, "tls.key"), f.ca.pool())
+	config := TLSConfig(filepath.Join(f.certs, "tls.crt"), filepath.Join(f.certs, "tls.key"), f.ca.pool(), nil)
 	go func() { done <- NewRenewals(f.service, f.policy, f.ca).Serve(ctx, listener, config) }()
 	t.Cleanup(func() {
 		cancel()
@@ -151,19 +151,42 @@ func newRenewalFixture(t *testing.T) *renewalFixture {
 }
 
 func (f *renewalFixture) replaceServerCertificate() {
-	key := newKey(f.t)
-	der, err := x509.MarshalPKCS8PrivateKey(key)
+	certificate, key := f.newServerCertificate()
+	f.replaceServerFile("tls.key", key)
+	f.replaceServerFile("tls.crt", certificate)
+}
+
+// newServerCertificate выпускает сертификат сервиса и возвращает его вместе с ключом в PEM.
+func (f *renewalFixture) newServerCertificate() (certificate, key []byte) {
+	private := newKey(f.t)
+	der, err := x509.MarshalPKCS8PrivateKey(private)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	for name, data := range map[string][]byte{
-		"tls.crt": f.ca.issue("identity", "", &key.PublicKey, x509.ExtKeyUsageServerAuth, time.Now().Add(time.Hour)),
-		"tls.key": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}),
-	} {
-		if err := os.WriteFile(filepath.Join(f.certs, name), data, 0o600); err != nil {
-			f.t.Fatal(err)
-		}
+	return f.ca.issue("identity", "", &private.PublicKey, x509.ExtKeyUsageServerAuth, time.Now().Add(time.Hour)),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+}
+
+// replaceServerFile заменяет файл так же, как deploy/pki/issue-cert.sh: одним переименованием.
+func (f *renewalFixture) replaceServerFile(name string, data []byte) {
+	draft := filepath.Join(f.certs, "."+name+".new")
+	if err := os.WriteFile(draft, data, 0o600); err != nil {
+		f.t.Fatal(err)
 	}
+	if err := os.Rename(draft, filepath.Join(f.certs, name)); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// serverSerial подключается к сервису и возвращает серийный номер его сертификата.
+func (f *renewalFixture) serverSerial() (string, error) {
+	connection, err := tls.Dial("tcp", strings.TrimSuffix(strings.TrimPrefix(f.url, "https://"), "/renew"),
+		&tls.Config{RootCAs: f.ca.pool(), ServerName: "identity"})
+	if err != nil {
+		return "", err
+	}
+	defer connection.Close()
+	return connection.ConnectionState().PeerCertificates[0].SerialNumber.String(), nil
 }
 
 // identity - сертификат и ключ устройства.
@@ -537,18 +560,38 @@ func TestSimultaneousRenewals(t *testing.T) {
 func TestServerCertificateIsReloaded(t *testing.T) {
 	f := newRenewalFixture(t)
 	serial := func() string {
-		connection, err := tls.Dial("tcp", strings.TrimSuffix(strings.TrimPrefix(f.url, "https://"), "/renew"),
-			&tls.Config{RootCAs: f.ca.pool(), ServerName: "identity"})
+		serial, err := f.serverSerial()
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer connection.Close()
-		return connection.ConnectionState().PeerCertificates[0].SerialNumber.String()
+		return serial
 	}
 	before := serial()
 	f.replaceServerCertificate()
 	if serial() == before {
 		t.Error("сервис показывает прежний сертификат")
+	}
+}
+
+// issue-cert.sh заменяет ключ и сертификат по очереди. Между двумя заменами ключ уже новый, а
+// сертификат ещё прежний. Подключение в этот момент должно получить прежнюю пару целиком, а не
+// отказ: раньше сервис отвечал алертом internal_error (решение 084).
+func TestServerCertificateHalfReplaced(t *testing.T) {
+	f := newRenewalFixture(t)
+	before, err := f.serverSerial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, key := f.newServerCertificate()
+	f.replaceServerFile("tls.key", key)
+	if serial, err := f.serverSerial(); err != nil {
+		t.Fatalf("ключ уже новый, сертификат ещё прежний: подключение не удалось: %v", err)
+	} else if serial != before {
+		t.Errorf("сервис должен был показать прежний сертификат %s, а показал %s", before, serial)
+	}
+	f.replaceServerFile("tls.crt", certificate)
+	if serial, err := f.serverSerial(); err != nil || serial == before {
+		t.Errorf("новая пара готова, а сервис её не взял: сертификат %s, ошибка %v", serial, err)
 	}
 }
 

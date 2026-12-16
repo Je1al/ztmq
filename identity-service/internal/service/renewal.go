@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Je1al/ztmq/identity-service/internal/keypair"
 	"github.com/Je1al/ztmq/identity-service/internal/registry"
 )
 
@@ -227,8 +228,10 @@ func verifyClient(roots *x509.CertPool) func(tls.ConnectionState) error {
 
 // TLSConfig - настройки приёма запросов: только TLS 1.3 и только клиенты нашего CA.
 // Собственный сертификат читается заново при каждом подключении, поэтому его можно
-// заменить без перезапуска.
-func TLSConfig(certFile, keyFile string, roots *x509.CertPool) *tls.Config {
+// заменить без перезапуска. Пока ключ и сертификат меняют по одному, сервис отдаёт прежнюю
+// пару (решение 084).
+func TLSConfig(certFile, keyFile string, roots *x509.CertPool, log *slog.Logger) *tls.Config {
+	own := keypair.New(certFile, keyFile, log)
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		// Сертификат обязателен, и владение ключом проверяет сам TLS, а цепочку verifyClient.
@@ -238,8 +241,7 @@ func TLSConfig(certFile, keyFile string, roots *x509.CertPool) *tls.Config {
 		// При возобновлении сессии сертификат клиента предъявляют не заново, см. решение 029.
 		SessionTicketsDisabled: true,
 		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
-			certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
-			return &certificate, err
+			return own.Get()
 		},
 	}
 }

@@ -127,7 +127,7 @@ func serve() error {
 		return err
 	}
 
-	opa, err := newOPA()
+	opa, err := newOPA(log)
 	if err != nil {
 		return err
 	}
@@ -139,7 +139,7 @@ func serve() error {
 		func() error { return s.ServeControl(ctx, control) },
 		func() error { return s.KeepPublishing(ctx) },
 		func() error {
-			return service.NewRenewals(s, opa, renewals.ca).Serve(ctx, devices, service.TLSConfig(certFile, keyFile, renewals.roots))
+			return service.NewRenewals(s, opa, renewals.ca).Serve(ctx, devices, service.TLSConfig(certFile, keyFile, renewals.roots, log))
 		},
 	}
 	done := make(chan error)
@@ -156,7 +156,7 @@ func serve() error {
 
 // duration читает длительность из переменной окружения: не меньше lowest и не больше суток.
 // newOPA выбирает, как достучаться до OPA: через сокет или по сети с удостоверением SPIFFE.
-func newOPA() (*service.OPA, error) {
+func newOPA(log *slog.Logger) (*service.OPA, error) {
 	address := os.Getenv("OPA_URL")
 	if address == "" {
 		return service.NewOPA(opaSocket), nil
@@ -165,7 +165,7 @@ func newOPA() (*service.OPA, error) {
 	if server == "" {
 		return nil, errors.New("с OPA_URL нужен и OPA_SPIFFE_ID: без него непонятно, кому доверять")
 	}
-	return service.NewRemoteOPA(address, spiffe.ClientConfig(spiffe.InDir(svidDir), server)), nil
+	return service.NewRemoteOPA(address, spiffe.ClientConfig(spiffe.InDir(svidDir), server, log)), nil
 }
 
 func duration(name string, usual, lowest time.Duration) (time.Duration, error) {

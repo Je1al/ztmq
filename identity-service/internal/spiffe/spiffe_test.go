@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -161,53 +162,93 @@ func TestVerify(t *testing.T) {
 	}
 }
 
-// Настоящее соединение: сервер, как OPA, требует удостоверение клиента и сам предъявляет своё.
-func TestClientConfig(t *testing.T) {
-	ours := newAuthority(t)
-	serverChain, serverKey := ours.issue(t, false, broker)
-	clientChain, clientKey := ours.issue(t, false, identity)
-	client := ours.files(t, clientChain, clientKey)
-
+// startServer - сервер, как OPA: требует удостоверение клиента и сам предъявляет своё с именем
+// broker. В ответе имя SPIFFE клиента и серийный номер его сертификата.
+func startServer(t *testing.T, a *authority) *httptest.Server {
+	t.Helper()
+	chain, key := a.issue(t, false, broker)
 	roots := x509.NewCertPool()
-	roots.AddCert(ours.root)
+	roots.AddCert(a.root)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, r.TLS.PeerCertificates[0].URIs[0].String())
+		client := r.TLS.PeerCertificates[0]
+		_, _ = fmt.Fprintf(w, "%s %s", client.URIs[0], client.SerialNumber)
 	}))
 	server.TLS = &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		Certificates: []tls.Certificate{{
-			Certificate: [][]byte{serverChain[0].Raw, serverChain[1].Raw}, PrivateKey: serverKey,
+			Certificate: [][]byte{chain[0].Raw, chain[1].Raw}, PrivateKey: key,
 		}},
 		ClientAuth: tls.RequireAndVerifyClientCert,
 		ClientCAs:  roots,
 	}
 	server.StartTLS()
-	defer server.Close()
-	get := func(files Files, want string) (string, error) {
-		transport := &http.Transport{TLSClientConfig: ClientConfig(files, want)}
-		defer transport.CloseIdleConnections()
-		response, err := (&http.Client{Transport: transport, Timeout: 5 * time.Second}).Get(server.URL)
-		if err != nil {
-			return "", err
-		}
-		defer response.Body.Close()
-		body, err := io.ReadAll(response.Body)
-		return string(body), err
-	}
+	t.Cleanup(server.Close)
+	return server
+}
 
-	seen, err := get(client, broker)
+// get подключается к серверу заново с настройками config и возвращает его ответ.
+func get(server *httptest.Server, config *tls.Config) (string, error) {
+	transport := &http.Transport{TLSClientConfig: config}
+	defer transport.CloseIdleConnections()
+	response, err := (&http.Client{Transport: transport, Timeout: 5 * time.Second}).Get(server.URL)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	return string(body), err
+}
+
+// Настоящее соединение: сервер, как OPA, требует удостоверение клиента и сам предъявляет своё.
+func TestClientConfig(t *testing.T) {
+	ours := newAuthority(t)
+	server := startServer(t, ours)
+	clientChain, clientKey := ours.issue(t, false, identity)
+	client := ours.files(t, clientChain, clientKey)
+
+	seen, err := get(server, ClientConfig(client, broker, nil))
 	if err != nil {
 		t.Fatalf("соединение с правильным сервером не состоялось: %v", err)
 	}
-	if seen != identity {
+	if name, _, _ := strings.Cut(seen, " "); name != identity {
 		t.Fatalf("сервер увидел клиента как %q", seen)
 	}
-	if _, err := get(client, identity); err == nil || !strings.Contains(err.Error(), "на другом конце") {
+	if _, err := get(server, ClientConfig(client, identity, nil)); err == nil || !strings.Contains(err.Error(), "на другом конце") {
 		t.Fatalf("клиент согласился говорить с сервером под чужим именем: %v", err)
 	}
 	broken := client
 	broken.Key = filepath.Join(t.TempDir(), "нет")
-	if _, err := get(broken, broker); err == nil {
+	if _, err := get(server, ClientConfig(broken, broker, nil)); err == nil {
 		t.Fatal("без своего удостоверения соединение состоялось")
+	}
+}
+
+// spiffe-helper пишет сначала сертификат, потом ключ. Между двумя записями они не подходят друг
+// к другу, и клиент должен предъявить прежнее удостоверение, а не остаться без соединения.
+func TestClientConfigHalfReplaced(t *testing.T) {
+	ours := newAuthority(t)
+	server := startServer(t, ours)
+	chain, key := ours.issue(t, false, identity)
+	files := ours.files(t, chain, key)
+	config := ClientConfig(files, broker, nil)
+	before, err := get(server, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nextChain, nextKey := ours.issue(t, false, identity)
+	writePEM(t, files.Cert, "CERTIFICATE", nextChain[0].Raw, nextChain[1].Raw)
+	if seen, err := get(server, config); err != nil {
+		t.Fatalf("сертификат уже новый, ключ ещё прежний: соединение не состоялось: %v", err)
+	} else if seen != before {
+		t.Errorf("клиент должен был предъявить прежнее удостоверение %q, а предъявил %q", before, seen)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(nextKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePEM(t, files.Key, "PRIVATE KEY", der)
+	if seen, err := get(server, config); err != nil || seen == before {
+		t.Errorf("новое удостоверение готово, а клиент его не взял: %q, ошибка %v", seen, err)
 	}
 }

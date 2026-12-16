@@ -10,7 +10,10 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+
+	"github.com/Je1al/ztmq/identity-service/internal/keypair"
 )
 
 // Files - удостоверение пода в файлах spiffe-helper.
@@ -27,16 +30,18 @@ func InDir(dir string) Files {
 
 // ClientConfig: клиент предъявляет своё удостоверение и соглашается говорить только с сервером,
 // чьё имя SPIFFE равно server. Файлы читаются при каждом новом соединении: удостоверение
-// живёт час, и spiffe-helper меняет его раньше.
-func ClientConfig(files Files, server string) *tls.Config {
+// живёт час, и spiffe-helper меняет его раньше. Он пишет сначала сертификат, потом ключ, и
+// между ними клиент предъявляет прежнее удостоверение (решение 084).
+func ClientConfig(files Files, server string, log *slog.Logger) *tls.Config {
+	own := keypair.New(files.Cert, files.Key, log)
 	return &tls.Config{
 		MinVersion: tls.VersionTLS13,
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-			certificate, err := tls.LoadX509KeyPair(files.Cert, files.Key)
+			certificate, err := own.Get()
 			if err != nil {
 				return nil, fmt.Errorf("нет своего удостоверения SPIFFE: %w", err)
 			}
-			return &certificate, nil
+			return certificate, nil
 		},
 		// Встроенная проверка не годится (см. описание пакета). Она выключена, но соединение
 		// всё равно не состоится, пока VerifyConnection не вернёт nil.

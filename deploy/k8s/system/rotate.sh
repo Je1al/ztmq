@@ -28,6 +28,7 @@ issue() { # issue <папка> <имя> <SAN>...
     jq -ej 'if .certChain then .certChain | add else error(.message) end' "$new/answer" > "$new/tls.crt" &&
     still_good "$new" &&
     # Сертификат меняем последним: по нему брокер замечает, что пора перечитать оба файла.
+    # Между двумя mv пара не совпадает, identity-сервис тогда отдаёт прежнюю (решение 084).
     mv "$new/tls.key" "$dir/tls.key" && mv "$new/tls.crt" "$dir/tls.crt"
 }
 
