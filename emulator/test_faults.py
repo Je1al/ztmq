@@ -7,6 +7,7 @@
 """
 
 import contextlib
+import itertools
 import json
 import os
 import socket
@@ -14,8 +15,11 @@ import time
 import unittest
 
 from client import Refused
+from console import Operator
+from device import Sensor
 from fake_opa import ALLOW, DROP, HANG, FakeOpa, http
-from test_access import OWN, device
+from rotation import Credentials
+from test_access import CA, CERTS, HOST, ID, OWN, device
 
 SOCKET = "/run/opa/opa.sock"
 TRUST_SOCKET = "/run/trust/events.sock"
@@ -102,6 +106,38 @@ class OpaFaultTest(unittest.TestCase):
 
         self.opa.answer = ALLOW
         self.wait_until_allowed(PAUSE * 3)
+
+    def test_unchecked_delivery_is_not_lost(self):
+        """OPA не успела ответить, можно ли доставить показание подписчику. Подтверждённое
+        брокером показание датчик забывает, поэтому подтверждать такую публикацию нельзя:
+        иначе показание пропадёт молча. Неподтверждённое датчик отправит снова."""
+        self.client.close()  # датчик подключится под тем же именем
+        received = []
+        own = CERTS / "operators/operator-1"
+        operator = Operator("operator-1", CA, own / "tls.crt", own / "tls.key", host=HOST)
+        operator.on_message = lambda topic, payload: received.append(json.loads(payload)["n"])
+        operator.connect()
+        self.addCleanup(operator.close)
+
+        # Зависает только первая проверка доставки, дальше OPA исправна.
+        receives = itertools.count()
+        self.opa.answer = lambda request: (
+            HANG if request["action"] == "receive" and next(receives) == 0 else ALLOW
+        )
+        readings = itertools.count()
+        sensor = Sensor(Credentials(ID, CA, OWN), HOST, source=lambda: {"n": next(readings)})
+        self.addCleanup(sensor.stop)
+        deadline = time.monotonic() + 30
+        sensor.step()
+        while sensor.waiting and time.monotonic() < deadline:
+            time.sleep(0.25)
+            sensor.step()
+        time.sleep(0.5)
+
+        taken = next(readings)
+        self.assertEqual(list(sensor.waiting), [], "датчик не успел дослать показания")
+        self.assertEqual(set(range(taken)) - set(received), set(),
+                         f"брокер подтвердил публикацию, а подписчик её не получил; пришло {received}")
 
 
 class TrustFaultTest(unittest.TestCase):

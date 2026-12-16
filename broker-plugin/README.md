@@ -46,6 +46,26 @@ sequenceDiagram
 | `no_certificate` | Сертификат недоступен, например получатель сейчас не в сети |
 | `incomplete_request`, `out_of_memory` | Не удалось составить запрос |
 
+### Доставка, которую OPA не проверила
+
+Отказ в доставке (`receive`) Mosquitto исполняет молча: получателя пропускает, а отправителю
+всё равно подтверждает публикацию, и тот забывает сообщение. Если причина отказа в том, что
+OPA не ответила (таймаут, обрыв соединения, `opa_paused`), сообщение пропало бы из-за сбоя,
+а не по правилам. Поэтому тогда плагин возвращает брокеру ошибку: Mosquitto не отправляет
+отправителю PUBACK и закрывает его соединение, а клиент переподключается и отправляет
+сообщение снова. Получатель без явного разрешения его по-прежнему не получит. Подробнее
+в [решении 083](../docs/decisions.md).
+
+В логе это четыре строки подряд. Последнюю пишет сам Mosquitto, и «out of memory» в ней
+неточно:
+
+```
+ztmq-authz: no decision from OPA: Timeout was reached
+ztmq-authz: deny client=operator-1 action=receive topic=devices/device-001/telemetry reason=opa_unavailable
+ztmq-authz: delivery to operator-1 not checked, publication left unconfirmed
+Client device-001 [::1:37617] disconnected: out of memory.
+```
+
 ## Настройки
 
 Задаются в [mosquitto.conf](../deploy/broker/mosquitto.conf). При ошибке в них брокер

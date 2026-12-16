@@ -7,6 +7,10 @@
  * Главное правило: доступ есть только при явном "allow": true. Нет ответа, таймаут,
  * ошибка HTTP, испорченный JSON, нет сертификата - всё это отказ.
  *
+ * Одно исключение в том, как отказ сообщается брокеру: если OPA не ответила на проверку
+ * доставки, плагин возвращает ошибку, а не отказ. Тогда брокер не подтверждает публикацию
+ * отправителю, и сообщение не пропадает молча, см. on_acl_check.
+ *
  * Настройки в mosquitto.conf:
  *   plugin_opt_opa_socket   путь к Unix-сокету OPA (обязательно)
  *   plugin_opt_trust_socket путь к сокету trust-сервиса (обязательно)
@@ -202,11 +206,16 @@ static size_t on_response(char *chunk, size_t size, size_t count, void *userdata
 	return length;
 }
 
-/* Спрашивает OPA. В error попадает причина, если ответа нет. */
-static bool ask_opa(const char *request, struct response *response, const char **error)
+/*
+ * Спрашивает OPA. В error попадает причина, если ответа нет. silent становится true, если
+ * OPA не ответила совсем: таймаут или соединение не удалось. Ответ с ошибкой HTTP не в счёт,
+ * он скорее говорит о неисправности, чем о кратком сбое.
+ */
+static bool ask_opa(const char *request, struct response *response, const char **error, bool *silent)
 {
 	long status = 0;
 
+	*silent = false;
 	response->length = 0;
 	curl_easy_setopt(http, CURLOPT_POSTFIELDS, request);
 	curl_easy_setopt(http, CURLOPT_WRITEDATA, response);
@@ -220,6 +229,7 @@ static bool ask_opa(const char *request, struct response *response, const char *
 	}
 	if (rc != CURLE_OK) {
 		*error = curl_easy_strerror(rc);
+		*silent = true;
 		return false;
 	}
 	curl_easy_getinfo(http, CURLINFO_RESPONSE_CODE, &status);
@@ -232,12 +242,16 @@ static bool ask_opa(const char *request, struct response *response, const char *
 
 /*
  * Решение по одной операции. identity - клиент, о котором спрашиваем. reason указывает на строку для лога, она действительна
- * до удаления answer. answer вызывающий освобождает через cJSON_Delete.
+ * до удаления answer. answer вызывающий освобождает через cJSON_Delete. unanswered становится
+ * true, если решения нет, потому что OPA не ответила или её сейчас не спрашиваем.
  */
 static bool decide(const struct mosquitto_evt_acl_check *operation, const char *id,
-		const struct identity *identity, const char *action, cJSON **answer, const char **reason)
+		const struct identity *identity, const char *action, cJSON **answer, const char **reason,
+		bool *unanswered)
 {
 	static struct response response;
+
+	*unanswered = false;
 
 	if (id == NULL || action == NULL || operation->topic == NULL) {
 		*reason = "incomplete_request";
@@ -250,6 +264,7 @@ static bool decide(const struct mosquitto_evt_acl_check *operation, const char *
 
 	if (now_ms() < paused_until) {
 		*reason = "opa_paused";
+		*unanswered = true;
 		return false;
 	}
 
@@ -260,7 +275,7 @@ static bool decide(const struct mosquitto_evt_acl_check *operation, const char *
 	}
 
 	const char *error = NULL;
-	bool answered = ask_opa(request, &response, &error);
+	bool answered = ask_opa(request, &response, &error, unanswered);
 	cJSON_free(request);
 	if (!answered) {
 		mosquitto_log_printf(MOSQ_LOG_WARNING, LOG_PREFIX "no decision from OPA: %s", error);
@@ -296,8 +311,9 @@ static int on_acl_check(int event, void *event_data, void *userdata)
 	cJSON *answer = NULL;
 	struct identity identity;
 	bool known = read_identity(operation->client, &identity);
+	bool unanswered;
 
-	bool allowed = decide(operation, id, known ? &identity : NULL, action, &answer, &reason);
+	bool allowed = decide(operation, id, known ? &identity : NULL, action, &answer, &reason, &unanswered);
 
 	/* Разрешённых операций много, они видны только при log_type debug. */
 	mosquitto_log_printf(allowed ? MOSQ_LOG_DEBUG : MOSQ_LOG_NOTICE,
@@ -317,7 +333,20 @@ static int on_acl_check(int event, void *event_data, void *userdata)
 	}
 	cJSON_Delete(answer);
 
-	/* Другие коды ошибок брокер обрабатывает иначе, поэтому отказ всегда один и тот же. */
+	/*
+	 * Отказ в доставке брокер исполняет молча: получателя пропускает, а отправителю всё равно
+	 * подтверждает публикацию, и тот забывает сообщение. Если причина отказа в том, что OPA
+	 * не ответила, сообщение пропало бы из-за сбоя, а не по правилам. Поэтому здесь ошибка:
+	 * на неё Mosquitto не отправляет PUBACK (QoS 1, MQTT 5) и закрывает соединение отправителя,
+	 * а тот отправит сообщение снова. Получатель без разрешения его по-прежнему не получит.
+	 * Mosquitto запишет в лог «out of memory», настоящая причина в строке перед ней.
+	 */
+	if (unanswered && operation->access == MOSQ_ACL_READ) {
+		mosquitto_log_printf(MOSQ_LOG_WARNING, LOG_PREFIX "delivery to %s not checked, publication left unconfirmed",
+				id ? id : "-");
+		return MOSQ_ERR_UNKNOWN;
+	}
+	/* Остальные коды ошибок брокер обрабатывает иначе, поэтому отказ всегда один и тот же. */
 	return allowed ? MOSQ_ERR_SUCCESS : MOSQ_ERR_ACL_DENIED;
 }
 

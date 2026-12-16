@@ -22,7 +22,10 @@ ALLOW = http({"result": {"allow": True, "reason": "allowed"}})
 
 
 class FakeOpa:
-    """Слушает Unix-сокет. Что отвечать, задаёт поле answer, его можно менять на ходу."""
+    """Слушает Unix-сокет. Что отвечать, задаёт поле answer, его можно менять на ходу.
+
+    answer может быть и функцией: она получает запрос плагина (input) и возвращает ответ.
+    """
 
     def __init__(self, path):
         self.path = path
@@ -68,10 +71,11 @@ class FakeOpa:
                 while (header := stream.readline().strip().lower()):
                     if header.startswith(b"content-length:"):
                         length = int(header.split(b":")[1])
-                stream.read(length)
+                body = stream.read(length)
                 self.requests += 1
-                if self.answer is DROP:
+                answer = self.answer(json.loads(body)["input"]) if callable(self.answer) else self.answer
+                if answer is DROP:
                     connection.shutdown(socket.SHUT_RDWR)
                     return
-                if self.answer is not HANG:
-                    connection.sendall(self.answer)
+                if answer is not HANG:
+                    connection.sendall(answer)

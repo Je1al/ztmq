@@ -97,18 +97,24 @@ class RotationTest(unittest.TestCase):
                 brokers.add(server_serial(HOST, 8883))
                 services.add(server_serial("identity", 8444))
             time.sleep(INTERVAL)
-        for _ in range(20):  # досылаем накопленное
-            if sensor.waiting:
-                sensor.step()
-        time.sleep(1)
+        # Досылаем накопленное в обычном темпе датчика, пока очередь не опустеет. Показание,
+        # которое осталось у датчика, ещё не потеряно, но и не доставлено: это тоже ошибка.
+        deadline = time.monotonic() + 30
+        while sensor.waiting and time.monotonic() < deadline:
+            sensor.step()
+            time.sleep(INTERVAL)
+        time.sleep(1)  # последние показания ещё в пути к оператору
 
         taken = next(counter)
-        lost = set(range(taken)) - set(received)
+        unsent = {reading["n"] for reading in sensor.waiting}
+        lost = set(range(taken)) - set(received) - unsent
         twice = sum(count - 1 for count in received.values())
-        print(f"\nза {DURATION:.0f} с: показаний {taken}, потеряно {len(lost)}, пришло дважды {twice}; "
+        print(f"\nза {DURATION:.0f} с: показаний {taken}, потеряно {len(lost)}, не отправлено {len(unsent)}, "
+              f"пришло дважды {twice}; "
               f"сертификатов устройства {len(certificates)}, брокера {len(brokers)}, сервиса {len(services)}; "
               f"самая долгая пауза {longest:.2f} с")
-        self.assertEqual(lost, set())
+        self.assertEqual(lost, set(), "брокер подтвердил показания, а оператор их не получил")
+        self.assertEqual(unsent, set(), "датчик не успел дослать показания")
         self.assertGreaterEqual(len(certificates), DURATION // 15)
         self.assertGreaterEqual(len(brokers), 2, "брокер не подхватил новый сертификат")
         self.assertGreaterEqual(len(services), 2, "identity-сервис не подхватил новый сертификат")
