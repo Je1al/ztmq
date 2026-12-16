@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 
-from client import ConnectionFailed, Refused
+from client import ConnectionFailed, Refused, tls_refusal
 from console import Operator
 from device import Device, Sensor, telemetry
 from renewal import RenewalRefused
@@ -45,19 +45,25 @@ def join(client_id, own=None, **options):
 
 
 def strangers(client_id):
+    """Две независимые проверки, как в test_access.py (решение 031): MQTT-клиент не подключился,
+    а отдельное TLS-подключение, которое после рукопожатия молчит, получило ожидаемую причину.
+    Сам MQTT-клиент причину часто не узнаёт: он сразу отправляет данные, и TCP сбрасывает соединение.
+    """
     own = Path(tempfile.mkdtemp())
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
                     "-keyout", str(own / "tls.key"), "-out", str(own / "tls.crt"), "-days", "1",
                     "-subj", f"/OU=device/CN={client_id}"], check=True, capture_output=True)
     code = 0
     for cert, key, reason in ((None, None, "certificate required"), (own / "tls.crt", own / "tls.key", "unknown ca")):
+        client = Device(client_id, CA, cert, key, host=HOST)
         try:
-            Device(client_id, CA, cert, key, host=HOST).connect()
+            client.connect()
+            client.close()
             result = "подключился"
-        except ConnectionFailed as error:
-            result = str(error)
+        except ConnectionFailed:
+            result = tls_refusal(client.tls, HOST)
         print(result)
-        code |= reason not in result
+        code |= reason not in result.lower()
     return code
 
 

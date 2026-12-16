@@ -1,12 +1,10 @@
 """Тесты доступа к брокеру: кого он пускает и кого нет. Запуск: make test"""
 
 import os
-import socket
-import ssl
 import unittest
 from pathlib import Path
 
-from client import ConnectionFailed
+from client import ConnectionFailed, tls_refusal
 from device import Device
 
 CERTS = Path(os.environ.get("CERTS", "/certs"))
@@ -24,28 +22,12 @@ def device(folder=None, ca=CA, client_id=ID, **options):
     return Device(client_id, ca, cert, key, host=HOST, **options)
 
 
-def tls_refusal(tls):
-    """Причина, по которой стороны не договорились о TLS.
-
-    Брокер сообщает причину и закрывает соединение. Если клиент к этому моменту что-то
-    отправил, TCP сбрасывает соединение, и причина теряется. MQTT-клиент отправляет данные
-    сразу, поэтому узнаём причину отдельным подключением, которое после рукопожатия молчит.
-    """
-    with socket.create_connection((HOST, 8883), timeout=5) as tcp:
-        try:
-            with tls.wrap_socket(tcp, server_hostname=HOST) as connection:
-                connection.recv(1)
-        except ssl.SSLError as error:
-            return str(error)
-    return "отказа не было"
-
-
 class AccessTest(unittest.TestCase):
     def assert_refused(self, client, reason):
         """Подключение отклонено, и именно по ожидаемой причине."""
         with self.assertRaises(ConnectionFailed):
             client.connect()
-        self.assertIn(reason, tls_refusal(client.tls).lower())
+        self.assertIn(reason, tls_refusal(client.tls, HOST).lower())
 
     def test_valid_certificate_is_accepted(self):
         client = device(OWN)

@@ -3,6 +3,7 @@
 import json
 import logging
 import queue
+import socket
 import ssl
 import threading
 
@@ -17,6 +18,22 @@ class ConnectionFailed(Exception):
 
 class Refused(Exception):
     """Брокер отклонил операцию."""
+
+
+def tls_refusal(tls, host, port=8883):
+    """Причина, по которой брокер не принял TLS с настройками tls (решение 031).
+
+    Брокер сообщает причину и закрывает соединение. Если клиент к этому моменту что-то
+    отправил, TCP сбрасывает соединение, и причина теряется. MQTT-клиент отправляет данные
+    сразу, поэтому узнаём причину отдельным подключением, которое после рукопожатия молчит.
+    """
+    with socket.create_connection((host, port), timeout=5) as tcp:
+        try:
+            with tls.wrap_socket(tcp, server_hostname=host) as connection:
+                connection.recv(1)
+        except OSError as error:  # сюда входят и ошибки TLS
+            return str(error)
+    return "отказа не было"
 
 
 class Client:
