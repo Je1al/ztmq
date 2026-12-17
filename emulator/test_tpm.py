@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 import unix_http
-from device import Device
-from renewal import renew
+from device import Device, release_tpm
+from renewal import RenewalRefused, create_request, renew, send_request
 from test_access import CA, CERTS, HOST
 from test_revocation import CONTROL_SOCKET
 
@@ -28,6 +28,9 @@ def without_tpm():
 
 
 class TpmTest(unittest.TestCase):
+    def setUp(self):
+        release_tpm()  # подключения прошлых проверок держат ключ в TPM, а мест в нём три
+
     def join(self, folder):
         client = Device(ID, CA, folder / "tls.crt", folder / "tls.key", host=HOST, receive_commands=False)
         client.connect()
@@ -60,6 +63,16 @@ class TpmTest(unittest.TestCase):
             self.assertIn("-----BEGIN TSS2 PRIVATE KEY-----", key)
             self.assertNotEqual(key, (OWN / "tls.key").read_text(), "ключ не сменился")
             self.join(target).send_telemetry({"temperature": 21.6, "key": "new"})
+
+    def test_renewal_without_tpm_proof_is_refused(self):
+        """Запрос на обновление без справки TPM о новом ключе отклоняется, но устройство не
+        отзывается: такой запрос составил не хозяин, у хозяина есть TPM (решение 092)."""
+        with tempfile.TemporaryDirectory() as folder:
+            request = create_request(ID, Path(folder) / "tls.key")
+            with self.assertRaises(RenewalRefused) as refused:
+                send_request(request, CA, OWN / "tls.crt", OWN / "tls.key")
+        self.assertEqual((refused.exception.status, refused.exception.reason), (403, "tpm_attestation_required"))
+        self.join(OWN).send_telemetry({"temperature": 21.7, "after": "refused renewal"})
 
     def test_stolen_key_is_useless(self):
         """Вор скопировал сертификат и файл ключа к себе. TPM у него свой, пусть и устроенный так же."""

@@ -9,7 +9,8 @@
 #       "id": "device-001",            CN проверенного сертификата
 #       "role": "device",              OU сертификата: device или operator
 #       "cert_serial": "a257fe...",    номер сертификата
-#       "cert_not_after": 1797119000   конец срока сертификата, Unix-время в секундах
+#       "cert_not_after": 1797119000,  конец срока сертификата, Unix-время в секундах
+#       "tpm": true                    только у "renew": новый ключ доказанно в TPM устройства
 #     }
 #   }
 #
@@ -29,7 +30,8 @@
 #     "clients": {
 #       "device-001": {
 #         "revoked": false,
-#         "certificates": {"a257fe...": 1797119000}   номер и до какого времени он принимается
+#         "certificates": {"a257fe...": 1797119000},  номер и до какого времени он принимается
+#         "tpm": false                                 ключ клиента в TPM, доказано аттестацией
 #       }
 #     }
 #   }
@@ -101,7 +103,13 @@ operation_permitted if topic_permitted
 operation_permitted if {
 	input.action == "renew"
 	input.client.role == "device"
+	tpm_satisfied
 }
+
+# Устройство, чей ключ в TPM, получает сертификат только на ключ из того же TPM. Справку TPM о
+# новом ключе проверил identity-сервис и сообщил об этом в input.client.tpm (решения 090 и 092).
+tpm_satisfied if not client_record.tpm
+tpm_satisfied if input.client.tpm == true
 
 topic_permitted if {
 	["devices", target, channel] = split(input.topic, "/")
@@ -194,6 +202,10 @@ reason := "allowed" if {
 	certificate_revoked
 } else := "certificate_not_registered" if {
 	not certificate_registered
+} else := "tpm_attestation_required" if {
+	input.action == "renew"
+	input.client.role == "device"
+	not tpm_satisfied
 } else := "renewal_not_permitted" if {
 	input.action == "renew"
 	not operation_permitted

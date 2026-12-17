@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -22,7 +23,7 @@ import (
 )
 
 const (
-	// maxCSR - запрос на сертификат с ключом P-256 занимает меньше 1 КБ.
+	// maxCSR - запрос на сертификат с ключом P-256 занимает меньше 1 КБ, со справкой TPM меньше 2 КБ.
 	maxCSR = 16 << 10
 	// maxSigning - столько сертификатов одновременно просим у CA.
 	maxSigning = 8
@@ -47,6 +48,10 @@ type Signer interface {
 // Каждый сертификат обновляется один раз. Повтор с тем же новым ключом получает тот же ответ,
 // поэтому устройство должно сохранить новый ключ до отправки запроса. Запрос с другим ключом
 // доказывает, что прежний ключ есть у двоих, и клиент отзывается.
+//
+// Устройство с TPM присылает запрос в JSON вместе со справкой TPM о новом ключе (решение 092):
+//
+//	{"csr": "<PEM>", "tpm": {"key_public": "...", "attest": "...", "signature": "..."}}
 type Renewals struct {
 	service *Service
 	decider Decider
@@ -85,7 +90,7 @@ func (r *Renewals) Handler() http.Handler {
 		if err != nil {
 			from = request.RemoteAddr
 		}
-		chain, err := r.renew(request.Context(), current, body, from)
+		chain, err := r.renew(request.Context(), current, request.Header.Get("Content-Type"), body, from)
 		if err != nil {
 			refused := refusal{http.StatusServiceUnavailable, "обновление временно недоступно"}
 			errors.As(err, &refused)
@@ -102,12 +107,45 @@ func (r *Renewals) Handler() http.Handler {
 	return mux
 }
 
-func (r *Renewals) renew(ctx context.Context, current *x509.Certificate, body []byte, from string) (string, error) {
+// tpmProof - справка TPM о новом ключе: его открытая часть, TPM2_Certify и подпись AK.
+type tpmProof struct {
+	KeyPublic []byte `json:"key_public"`
+	Attest    []byte `json:"attest"`
+	Signature []byte `json:"signature"`
+}
+
+// parseRequest отделяет запрос на сертификат от справки TPM. Без TPM тело - сам запрос в PEM.
+func parseRequest(contentType string, body []byte) ([]byte, *tpmProof, error) {
+	if contentType != "application/json" {
+		return body, nil, nil
+	}
+	var request struct {
+		CSR string    `json:"csr"`
+		TPM *tpmProof `json:"tpm"`
+	}
+	if err := json.Unmarshal(body, &request); err != nil {
+		return nil, nil, errors.New("запрос в JSON испорчен")
+	}
+	return []byte(request.CSR), request.TPM, nil
+}
+
+func (r *Renewals) renew(ctx context.Context, current *x509.Certificate, contentType string, body []byte, from string) (string, error) {
 	name, parent := current.Subject.CommonName, hex.EncodeToString(current.SerialNumber.Bytes())
 
-	csr, err := checkCSR(body, name, current)
+	data, proof, err := parseRequest(contentType, body)
 	if err != nil {
 		return "", refusal{http.StatusBadRequest, err.Error()}
+	}
+	csr, err := checkCSR(data, name, current)
+	if err != nil {
+		return "", refusal{http.StatusBadRequest, err.Error()}
+	}
+	// Устройство с TPM должно доказать, что и новый ключ в том же TPM. Проверяем раньше, чем
+	// ищем кражу: такой запрос мог составить только тот, у кого нет TPM устройства, и отзывать из-за
+	// него хозяина нельзя. Иначе любой с копией сертификата лишил бы устройство связи.
+	inTPM, err := r.service.checkTPM(name, proof, csr)
+	if err != nil {
+		return "", err
 	}
 
 	// Прежде всего: не обновляли ли этот сертификат раньше. Это видно и по просроченному:
@@ -121,7 +159,7 @@ func (r *Renewals) renew(ctx context.Context, current *x509.Certificate, body []
 		return "", refusal{http.StatusForbidden, "certificate_expired"}
 	}
 
-	subject := Subject{ID: name, CertSerial: parent, CertNotAfter: current.NotAfter.Unix()}
+	subject := Subject{ID: name, CertSerial: parent, CertNotAfter: current.NotAfter.Unix(), TPM: inTPM}
 	if units := current.Subject.OrganizationalUnit; len(units) == 1 {
 		subject.Role = units[0]
 	}

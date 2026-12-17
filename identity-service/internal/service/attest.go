@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"time"
 
@@ -123,6 +124,33 @@ func (s *Service) forgetAttestation(client string) {
 	s.attestMu.Lock()
 	defer s.attestMu.Unlock()
 	delete(s.attestations, client)
+}
+
+// checkTPM проверяет справку TPM о новом ключе при обновлении (решение 092). Клиенту без TPM
+// справка не нужна, и ответ false. Привязанному к TPM без справки или с неверной справкой отказ.
+func (s *Service) checkTPM(client string, proof *tpmProof, csr *x509.CertificateRequest) (bool, error) {
+	s.mu.Lock()
+	tpm, bound := s.registry.Bound(client)
+	s.mu.Unlock()
+	if !bound {
+		return false, nil
+	}
+	if proof == nil {
+		return false, refusal{http.StatusForbidden, "tpm_attestation_required"}
+	}
+	ak, err := attest.ParsePublic(tpm.AK)
+	if err != nil {
+		return false, fmt.Errorf("AK клиента в реестре испорчен: %w", err)
+	}
+	key, ok := csr.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return false, refusal{http.StatusForbidden, "tpm_attestation_invalid"}
+	}
+	if err := attest.CheckKey(ak, proof.KeyPublic, proof.Attest, proof.Signature, key); err != nil {
+		s.log.Warn("справка TPM о новом ключе не прошла", "client", client, "error", err)
+		return false, refusal{http.StatusForbidden, "tpm_attestation_invalid"}
+	}
+	return true, nil
 }
 
 // requestKey проверяет запрос на сертификат и возвращает его ключ.

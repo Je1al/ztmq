@@ -19,5 +19,9 @@ tpm2_create -Q -C 0x81000001 -G ecc256 -a "fixedtpm|fixedparent|sensitivedataori
 tpm2_load -Q -C 0x81000001 -u /out/key.pub -r key.priv -c key.ctx
 tpm2_certify -Q -C ak.ctx -c key.ctx -g sha256 -o /out/attest.bin -s /out/sig.bin -f tss
 tpm2_flushcontext -t
+# Запрос на сертификат, подписанный этим ключом: подписать его может только TPM.
+tpm2_encodeobject -C 0x81000001 -u /out/key.pub -r key.priv -o key.pem -p
+TPM2OPENSSL_TCTI=$TPM2TOOLS_TCTI OPENSSL_CONF=/app/openssl-tpm.cnf openssl req -new -key key.pem \
+  -subj /CN=device-tpm -addext subjectAltName=DNS:device-tpm -out /out/csr.pem
 swtpm_ioctl --tcp 127.0.0.1:2322 -s
 echo "данные для тестов готовы"

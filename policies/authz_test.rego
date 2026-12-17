@@ -205,6 +205,31 @@ test_only_devices_renew if {
 	decide(renewal("device-001", "admin")) == denied("renewal_not_permitted")
 }
 
+# Устройство с ключом в TPM: новый ключ должен быть из того же TPM (решение 092).
+in_tpm := record("device-001", {"revoked": false, "certificates": {"aa01": now + 3600}, "tpm": true})
+
+with_tpm(request, value) := json.patch(request, [{"op": "add", "path": "/client/tpm", "value": value}])
+
+test_tpm_device_renews_only_with_key_from_tpm if {
+	request := renewal("device-001", "device")
+	decide_in(request, trusted, in_tpm) == denied("tpm_attestation_required")
+	decide_in(with_tpm(request, false), trusted, in_tpm) == denied("tpm_attestation_required")
+	decide_in(with_tpm(request, true), trusted, in_tpm) == allowed
+
+	# Доверие действует и здесь: TPM не освобождает от карантина.
+	decide_in(with_tpm(request, true), score(0), in_tpm) == denied("low_trust")
+}
+
+test_device_without_tpm_renews_as_before if {
+	decide(renewal("device-001", "device")) == allowed
+	decide(with_tpm(renewal("device-001", "device"), false)) == allowed
+}
+
+test_tpm_does_not_change_topics if {
+	decide_in(request("publish", "devices/device-001/telemetry"), trusted, in_tpm) == allowed
+	decide_in(request("publish", "devices/device-002/telemetry"), trusted, in_tpm) == denied("topic_not_permitted")
+}
+
 test_renewal_needs_valid_registered_certificate if {
 	request := renewal("device-001", "device")
 	decide_in(request, trusted, record("device-001", {"revoked": true, "certificates": {"aa01": now + 3600}})) == denied("certificate_revoked")

@@ -22,12 +22,13 @@
 .env
 .env.*
 !.env.example
-# Исключение: открытые сертификаты для тестов пакета attest (EK устройства и CA «производителя» swtpm).
-# Закрытых ключей там нет, make.sh их в testdata не кладёт. Названы поимённо, чтобы страховка выше
-# по-прежнему ловила любой другой .pem и .der.
+# Исключение: открытые данные для тестов пакета attest (EK устройства, CA «производителя» swtpm и
+# запрос на сертификат, подписанный ключом из TPM). Закрытых ключей там нет, make.sh их в testdata
+# не кладёт. Названы поимённо, чтобы страховка выше по-прежнему ловила любой другой .pem и .der.
 !/identity-service/internal/attest/testdata/ek.der
 !/identity-service/internal/attest/testdata/vendor-root.pem
 !/identity-service/internal/attest/testdata/vendor-issuer.pem
+!/identity-service/internal/attest/testdata/csr.pem
 
 # Wi-Fi и ключи прошивки ESP32
 /firmware/**/secrets.h

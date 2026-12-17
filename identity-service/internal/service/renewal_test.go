@@ -238,12 +238,16 @@ func csr(t *testing.T, name string, key crypto.Signer, change func(*x509.Certifi
 }
 
 func (f *renewalFixture) post(d identity, body []byte) (int, string, error) {
+	return f.postAs(d, "application/pkcs10", body)
+}
+
+func (f *renewalFixture) postAs(d identity, contentType string, body []byte) (int, string, error) {
 	config := &tls.Config{RootCAs: f.ca.pool(), ServerName: "identity"}
 	if d.tls.Certificate != nil {
 		config.Certificates = []tls.Certificate{d.tls}
 	}
 	client := http.Client{Transport: &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}}
-	response, err := client.Post(f.url, "application/pkcs10", bytes.NewReader(body))
+	response, err := client.Post(f.url, contentType, bytes.NewReader(body))
 	if err != nil {
 		return 0, "", err
 	}
@@ -614,10 +618,10 @@ func TestMayRenew(t *testing.T) {
 	opa := NewOPA(socket)
 
 	answer = `{"result":{"allow":true,"reason":"allowed"}}`
-	if allowed, _, err := opa.MayRenew(t.Context(), Subject{"device-001", "device", "1a", 5}); !allowed || err != nil {
+	if allowed, _, err := opa.MayRenew(t.Context(), Subject{"device-001", "device", "1a", 5, false}); !allowed || err != nil {
 		t.Errorf("разрешение: %v %v", allowed, err)
 	}
-	want := `POST /v1/data/ztmq/authz/decision {"input":{"action":"renew","client":{"id":"device-001","role":"device","cert_serial":"1a","cert_not_after":5}}}`
+	want := `POST /v1/data/ztmq/authz/decision {"input":{"action":"renew","client":{"id":"device-001","role":"device","cert_serial":"1a","cert_not_after":5,"tpm":false}}}`
 	if got != want {
 		t.Errorf("запрос\n%s\nожидался\n%s", got, want)
 	}

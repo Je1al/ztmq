@@ -8,7 +8,9 @@
 и отзывает устройство. Поэтому ключ сохраняется на диск до отправки запроса.
 """
 
+import base64
 import http.client
+import json
 import os
 import ssl
 import subprocess
@@ -65,7 +67,18 @@ def create_request(device_id, key_file):
     ).stdout
 
 
-def send_request(request, ca_file, cert_file, key_file, host="identity", port=8444, timeout=15):
+def prepare_request(device_id, key_file):
+    """Тело запроса на обновление и его тип. У устройства с TPM к запросу на сертификат
+    прилагается справка TPM о новом ключе (решение 092): без неё identity-сервис откажет."""
+    csr = create_request(device_id, key_file)
+    if not tpm.active():
+        return csr, "application/pkcs10"
+    proof = {name: base64.b64encode(value).decode() for name, value in tpm.certify(key_file).items()}
+    return json.dumps({"csr": csr.decode(), "tpm": proof}).encode(), "application/json"
+
+
+def send_request(request, ca_file, cert_file, key_file, host="identity", port=8444, timeout=15,
+                 content_type="application/pkcs10"):
     """Отправляет запрос и возвращает новый сертификат с цепочкой в PEM.
 
     При отказе сервиса бросает RenewalRefused, при любых неполадках со связью OSError."""
@@ -75,7 +88,7 @@ def send_request(request, ca_file, cert_file, key_file, host="identity", port=84
         tls.load_cert_chain(cert_file, key_file)
     connection = http.client.HTTPSConnection(host, port, context=tls, timeout=timeout)
     try:
-        connection.request("POST", "/renew", request, {"Content-Type": "application/pkcs10"})
+        connection.request("POST", "/renew", request, {"Content-Type": content_type})
         response = connection.getresponse()
         body = response.read()
     except http.client.HTTPException as error:  # ответ оборвался на середине
@@ -92,6 +105,6 @@ def renew(device_id, ca_file, current, target, **options):
 
     Если прошлая попытка оборвалась, повторный вызов с той же папкой target продолжит её."""
     current, target = Path(current), Path(target)
-    request = create_request(device_id, target / "tls.key")
-    chain = send_request(request, ca_file, current / "tls.crt", current / "tls.key", **options)
+    request, content_type = prepare_request(device_id, target / "tls.key")
+    chain = send_request(request, ca_file, current / "tls.crt", current / "tls.key", content_type=content_type, **options)
     save(target / "tls.crt", chain)

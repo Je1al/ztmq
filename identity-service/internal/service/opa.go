@@ -64,6 +64,7 @@ type Subject struct {
 	Role         string `json:"role"`
 	CertSerial   string `json:"cert_serial"`
 	CertNotAfter int64  `json:"cert_not_after"`
+	TPM          bool   `json:"tpm"` // новый ключ доказанно в TPM клиента (решение 092)
 }
 
 // MayRenew спрашивает политику, можно ли клиенту обновить сертификат, и возвращает причину.

@@ -6,6 +6,7 @@
 
 import argparse
 import collections
+import gc
 import logging
 import random
 import signal
@@ -14,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 
+import tpm
 from client import Client, ConnectionFailed, Refused
 from rotation import Credentials, Rotation
 
@@ -112,6 +114,7 @@ class Sensor:
         """Подключается, если с прошлого раза прошло достаточно времени."""
         if time.monotonic() < self._connect_after:
             return False
+        release_tpm()
         # Разброс нужен, чтобы после сбоя брокера все устройства не вернулись разом.
         self._connect_after = time.monotonic() + self._pause * random.uniform(1, 1.5)
         self._pause = min(self._pause * 2, self.RECONNECT[1])
@@ -141,6 +144,17 @@ class Sensor:
         if self._device:
             self._device.close()
             self._device = None
+            release_tpm()
+
+
+def release_tpm():
+    """Освобождает в TPM ключи прежних подключений. Каждый TLS-контекст держит ключ загруженным в
+    TPM, а мест у TPM всего три. Подключение paho освобождается не сразу: у него циклические ссылки,
+    и Python удаляет его только при сборке мусора. Без явной сборки устройство после трёх неудачных
+    попыток не смогло бы подключиться вовсе (решение 092). С менеджером ресурсов TPM, как в ядре
+    Linux, это не понадобилось бы."""
+    if tpm.active():
+        gc.collect()
 
 
 def main():

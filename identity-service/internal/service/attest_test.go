@@ -130,3 +130,79 @@ func TestAttestationExpires(t *testing.T) {
 		t.Error("устаревшая аттестация привязала клиента")
 	}
 }
+
+// TestRenewalNeedsTPMProof: устройство с TPM обновляет сертификат только со справкой TPM о новом
+// ключе (решение 092). Справка, AK и запрос на сертификат получены на настоящем swtpm.
+func TestRenewalNeedsTPMProof(t *testing.T) {
+	f := newRenewalFixture(t)
+	d := f.device("device-tpm")
+	f.service.mu.Lock()
+	err := f.service.registry.Bind("device-tpm", registry.TPM{EK: "ek-1", AK: tpmFixture(t, "ak.pub"), Key: "прежний"})
+	f.service.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := map[string][]byte{
+		"key_public": tpmFixture(t, "key.pub"), "attest": tpmFixture(t, "attest.bin"), "signature": tpmFixture(t, "sig.bin"),
+	}
+	send := func(csr string, proof map[string][]byte) (int, string) {
+		body, _ := json.Marshal(map[string]any{"csr": csr, "tpm": proof})
+		code, answer, err := f.postAs(d, "application/json", body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code, strings.TrimSpace(answer)
+	}
+
+	// Обычный запрос без справки: ключ мог быть где угодно.
+	if code, body, _ := f.post(d, csr(t, "device-tpm", newKey(t), nil)); code != http.StatusForbidden || strings.TrimSpace(body) != "tpm_attestation_required" {
+		t.Errorf("без справки: %d %s", code, body)
+	}
+	// Справка настоящая, но запрос с другим ключом, не из TPM.
+	if code, body := send(string(csr(t, "device-tpm", newKey(t), nil)), proof); code != http.StatusForbidden || body != "tpm_attestation_invalid" {
+		t.Errorf("справка о другом ключе: %d %s", code, body)
+	}
+	spoiled := map[string][]byte{"key_public": proof["key_public"], "attest": proof["attest"], "signature": append([]byte(nil), proof["signature"]...)}
+	spoiled["signature"][len(spoiled["signature"])-1] ^= 1
+	if code, body := send(string(tpmFixture(t, "csr.pem")), spoiled); code != http.StatusForbidden || body != "tpm_attestation_invalid" {
+		t.Errorf("испорченная подпись справки: %d %s", code, body)
+	}
+	// Такие запросы составил не хозяин: у хозяина есть TPM. Отзывать его из-за них нельзя.
+	if !f.accepted(d) {
+		t.Fatal("устройство отозвано из-за запроса без TPM")
+	}
+
+	code, body := send(string(tpmFixture(t, "csr.pem")), proof)
+	if code != http.StatusOK {
+		t.Fatalf("верная справка: %d %s", code, body)
+	}
+	if !f.policy.subject.TPM {
+		t.Error("политика не узнала, что новый ключ в TPM")
+	}
+	issued, err := registry.ParseCertificates([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.service.mu.Lock()
+	tpm, _ := f.service.registry.Bound("device-tpm")
+	f.service.mu.Unlock()
+	if tpm.Key != issued[0].Key {
+		t.Error("реестр не запомнил новый ключ из TPM")
+	}
+}
+
+// TestRenewalWithoutTPMIgnoresProof: устройству без TPM справка не нужна, и запрос в JSON тоже годится.
+func TestRenewalWithoutTPMIgnoresProof(t *testing.T) {
+	f := newRenewalFixture(t)
+	d := f.device("device-001")
+	body, _ := json.Marshal(map[string]any{"csr": string(csr(t, "device-001", newKey(t), nil))})
+	if code, answer, err := f.postAs(d, "application/json", body); code != http.StatusOK || err != nil {
+		t.Errorf("запрос в JSON без TPM: %d %s %v", code, answer, err)
+	}
+	if f.policy.subject.TPM {
+		t.Error("у устройства без TPM признак TPM")
+	}
+	if code, _, _ := f.postAs(d, "application/json", []byte("{мусор")); code != http.StatusBadRequest {
+		t.Errorf("испорченный JSON: %d", code)
+	}
+}

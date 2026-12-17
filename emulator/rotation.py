@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from renewal import RenewalRefused, create_request, save, send_request
+from renewal import RenewalRefused, prepare_request, save, send_request
 
 log = logging.getLogger("rotation")
 
@@ -56,9 +56,9 @@ class Credentials:
     def renew(self):
         """Получает новый сертификат и заменяет им прежний."""
         self._next.mkdir(mode=0o700, exist_ok=True)
-        request = create_request(self.device_id, self._next / "tls.key")
+        request, content_type = prepare_request(self.device_id, self._next / "tls.key")
         self._checkpoint("ключ сохранён")
-        chain = send_request(request, self.ca_file, self.cert, self.key, **self._service)
+        chain = send_request(request, self.ca_file, self.cert, self.key, content_type=content_type, **self._service)
         self._checkpoint("ответ получен, но не сохранён")
         save(self._next / "tls.crt", chain)
         self._checkpoint("сертификат сохранён")
