@@ -6,6 +6,8 @@
 //	identity-service health               код выхода 0, если сервис работает
 //	identity-service enroll [--restore]   зарегистрировать сертификаты из стандартного ввода (PEM)
 //	identity-service revoke ID [причина]  отозвать клиента вместе со всеми сертификатами
+//	identity-service attest begin ID      аттестация TPM, шаг 1: JSON {ek, ak} -> {blob}
+//	identity-service attest finish ID     шаг 2: JSON {secret, key_public, attest, signature, csr}
 //
 // Переменная IDENTITY_LIFETIME задаёт срок новых сертификатов (по умолчанию 24h), а
 // IDENTITY_OVERLAP - сколько после замены ещё принимается прежний (по умолчанию 10m).
@@ -56,6 +58,8 @@ const (
 	certFile       = "/certs/identity/tls.crt"
 	keyFile        = "/certs/identity/tls.key"
 	renewalKeyFile = "/run/renewal/key.json"
+	// Корни и промежуточные сертификаты производителей TPM, которым верим (решение 090).
+	tpmVendorFile = "/certs/tpm-vendor/vendor.pem"
 
 	defaultLifetime = 24 * time.Hour
 	defaultOverlap  = 10 * time.Minute
@@ -78,8 +82,10 @@ func main() {
 		err = enroll(args)
 	case "revoke":
 		err = revoke(args)
+	case "attest":
+		err = attestStep(args)
 	default:
-		err = fmt.Errorf("неизвестная команда %q, есть serve, status, health, enroll и revoke", command)
+		err = fmt.Errorf("неизвестная команда %q, есть serve, status, health, enroll, revoke и attest", command)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -137,6 +143,7 @@ func serve() error {
 		return err
 	}
 	s := service.New(r, store, opa, log)
+	s.TPMVendor = tpmVendorFile
 	log.Info("identity-сервис запущен", "clients", len(r.Access()), "lifetime", lifetime, "overlap", overlap)
 
 	// Если остановилась одна часть, останавливаем и остальные: половина сервиса хуже, чем ничего.
@@ -286,6 +293,24 @@ func revoke(args []string) error {
 	return nil
 }
 
+// attestStep передаёт шаг аттестации TPM из стандартного ввода и печатает ответ сервиса.
+// Устройство и сервис обмениваются через администратора: см. make tpm-device.
+func attestStep(args []string) error {
+	if len(args) != 2 || (args[0] != "begin" && args[0] != "finish") {
+		return errors.New("использование: identity-service attest begin|finish ID < запрос.json")
+	}
+	path := "/clients/" + url.PathEscape(args[1]) + "/attestation"
+	if args[0] == "finish" {
+		path += "/proof"
+	}
+	data, err := call(http.MethodPost, path, os.Stdin)
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(data)
+	return err
+}
+
 func printStatus() error {
 	data, err := call(http.MethodGet, "/clients", nil)
 	if err != nil {
@@ -296,7 +321,7 @@ func printStatus() error {
 		return err
 	}
 	table := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(table, "КЛИЕНТ\tСОСТОЯНИЕ\tСЕРТИФИКАТ\tДЕЙСТВУЕТ ДО (UTC)\tПРЕЖНИХ ПРИНИМАЕТСЯ\tОТЗЫВ")
+	fmt.Fprintln(table, "КЛИЕНТ\tСОСТОЯНИЕ\tСЕРТИФИКАТ\tДЕЙСТВУЕТ ДО (UTC)\tПРЕЖНИХ ПРИНИМАЕТСЯ\tКЛЮЧ В TPM\tОТЗЫВ")
 	for _, c := range states {
 		status, revocation := "действует", "-"
 		if !time.Now().Before(c.ExpiresAt) {
@@ -308,7 +333,11 @@ func printStatus() error {
 				revocation += " " + c.Revocation.Reason
 			}
 		}
-		fmt.Fprintf(table, "%s\t%s\t%.12s\t%s\t%d\t%s\n", c.Client, status, c.Serial, c.ExpiresAt.Format(time.DateTime), c.Replaced, revocation)
+		tpm := "-"
+		if c.TPM {
+			tpm = "да"
+		}
+		fmt.Fprintf(table, "%s\t%s\t%.12s\t%s\t%d\t%s\t%s\n", c.Client, status, c.Serial, c.ExpiresAt.Format(time.DateTime), c.Replaced, tpm, revocation)
 	}
 	return table.Flush()
 }

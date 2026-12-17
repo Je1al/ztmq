@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Je1al/ztmq/identity-service/internal/attest"
 	"github.com/Je1al/ztmq/identity-service/internal/registry"
 )
 
@@ -41,11 +42,17 @@ type Service struct {
 	// могла бы записаться поверх новой и отменить отзыв.
 	mu       sync.Mutex
 	registry *registry.Registry
+
+	// TPMVendor - файл с сертификатами производителей TPM, которым мы верим (см. attest.go).
+	TPMVendor    string
+	attestMu     sync.Mutex
+	attestations map[string]*attestation
 }
 
 // New создаёт сервис с готовым реестром.
 func New(r *registry.Registry, store Store, publisher Publisher, log *slog.Logger) *Service {
-	return &Service{log: log, store: store, publisher: publisher, now: time.Now, registry: r}
+	return &Service{log: log, store: store, publisher: publisher, now: time.Now, registry: r,
+		attestations: map[string]*attestation{}}
 }
 
 // apply сохраняет изменённый реестр и передаёт его в OPA. Вызывать под mu.
@@ -119,11 +126,7 @@ func (s *Service) Enroll(ctx context.Context, data []byte, restore bool) ([]Enro
 	results := make([]Enrolled, 0, len(certificates))
 	for _, certificate := range certificates {
 		result := Enrolled{Client: certificate.Client, Serial: certificate.Serial}
-		add := s.registry.Enroll
-		if restore {
-			add = s.registry.Restore
-		}
-		if err := add(certificate, s.now()); err != nil {
+		if err := s.enroll(certificate, restore); err != nil {
 			result.Error = err.Error()
 		} else {
 			s.log.Info("сертификат зарегистрирован", "client", certificate.Client, "serial", certificate.Serial, "restore", restore)
@@ -131,6 +134,40 @@ func (s *Service) Enroll(ctx context.Context, data []byte, restore bool) ([]Enro
 		results = append(results, result)
 	}
 	return results, s.apply(ctx)
+}
+
+// enroll вносит один сертификат. Если его ключ только что заверил TPM (attest.go), клиент
+// привязывается к этому TPM. Вызывать под mu.
+func (s *Service) enroll(certificate registry.Certificate, restore bool) error {
+	add := s.registry.Enroll
+	if restore {
+		add = s.registry.Restore
+	}
+	tpm, attested := s.attested(certificate)
+	if !attested {
+		return add(certificate, s.now())
+	}
+	// У привязанного клиента реестр сверит ключ сертификата с заверенным, поэтому сначала
+	// запоминаем новый заверенный ключ. Новому клиенту привязку можно дать только после
+	// сертификата: в реестре нет клиентов без сертификата.
+	if _, bound := s.registry.Bound(certificate.Client); bound {
+		if err := s.registry.Bind(certificate.Client, tpm); err != nil {
+			return err
+		}
+		if err := add(certificate, s.now()); err != nil {
+			return err
+		}
+	} else {
+		if err := add(certificate, s.now()); err != nil {
+			return err
+		}
+		if err := s.registry.Bind(certificate.Client, tpm); err != nil {
+			return err
+		}
+	}
+	s.forgetAttestation(certificate.Client)
+	s.log.Info("клиент привязан к TPM", "client", certificate.Client, "ek", tpm.EK)
+	return nil
 }
 
 // checkRenewal проверяет по реестру, можно ли обновить сертификат.
@@ -195,8 +232,36 @@ func (s *Service) Revoke(ctx context.Context, client, reason string) error {
 //	GET  /clients                    состояние реестра
 //	POST /certificates[?restore=1]   зарегистрировать сертификаты, в теле PEM
 //	POST /clients/{id}/revocation    отозвать, в теле причина
+//	POST /clients/{id}/attestation[/proof]  аттестация TPM, см. attest.go
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /clients/{id}/attestation", func(w http.ResponseWriter, r *http.Request) {
+		var request struct{ EK, AK []byte }
+		if !s.decode(w, r, &request) {
+			return
+		}
+		blob, err := s.AttestBegin(r.PathValue("id"), request.EK, request.AK)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.reply(w, map[string][]byte{"blob": blob})
+	})
+	mux.HandleFunc("POST /clients/{id}/attestation/proof", func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			attest.Proof
+			CSR string `json:"csr"`
+		}
+		if !s.decode(w, r, &request) {
+			return
+		}
+		key, err := s.AttestFinish(r.PathValue("id"), request.Proof, []byte(request.CSR))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.reply(w, map[string]string{"key": key})
+	})
 	mux.HandleFunc("GET /clients", func(w http.ResponseWriter, _ *http.Request) {
 		s.mu.Lock()
 		states := s.registry.Snapshot(s.now())
@@ -235,6 +300,15 @@ func (s *Service) Handler() http.Handler {
 		}
 	})
 	return mux
+}
+
+// decode читает тело запроса в JSON. При ошибке сам отвечает клиенту и возвращает false.
+func (s *Service) decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequest)).Decode(value); err != nil {
+		http.Error(w, "нужен JSON: "+err.Error(), http.StatusBadRequest)
+		return false
+	}
+	return true
 }
 
 func (s *Service) reply(w http.ResponseWriter, value any) {

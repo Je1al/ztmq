@@ -193,6 +193,7 @@ services:
       - renewal-key:/run/renewal:ro
       - ./certs/ca:/certs/ca:ro
       - ./certs/identity:/certs/identity:ro
+      - ./certs/tpm-vendor:/certs/tpm-vendor:ro # сертификаты производителей TPM, решение 090
 
   # MQTT-брокер с плагином авторизации. Работает без root и без лишних прав;
   # сертификаты создаёт make certs.
@@ -357,6 +358,8 @@ services:
   tpm-check:
     extends: emulator
     command: ["-m", "unittest", "-v", "test_tpm"]
+    volumes:
+      - identity-socket:/run/identity # спросить реестр, привязано ли устройство к TPM
 
   # Проверки политики: make test-policy. Сеть не нужна.
   policy-test:

@@ -416,3 +416,103 @@ func TestDamagedRegistryIsRejected(t *testing.T) {
 		}
 	}
 }
+
+// keyed - сертификат на ключ key.
+func keyed(client, serial, key string, at time.Time) Certificate {
+	c := cert(client, serial, at)
+	c.Key = key
+	return c
+}
+
+func bound(t *testing.T) *Registry {
+	t.Helper()
+	r := enrolled(t, keyed("device-tpm", "a1", "key-a", start))
+	if err := r.Bind("device-tpm", TPM{EK: "ek-1", AK: []byte("ak"), Key: "key-a"}); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestTPMClientGetsOnlyAttestedKey(t *testing.T) {
+	r := bound(t)
+	if !r.Access()["device-tpm"].TPM {
+		t.Error("политика не видит, что ключ клиента в TPM")
+	}
+	if err := r.Enroll(keyed("device-tpm", "b2", "key-soft", start), start); !errors.Is(err, ErrNotInTPM) {
+		t.Errorf("сертификат на ключ не из TPM: %v", err)
+	}
+	if err := r.Enroll(keyed("device-tpm", "c3", "key-a", start), start); err != nil {
+		t.Errorf("новый сертификат на тот же ключ из TPM: %v", err)
+	}
+	if r.Access()["device-001"].TPM {
+		t.Error("у клиента без TPM признак TPM")
+	}
+}
+
+func TestBindRules(t *testing.T) {
+	r := bound(t)
+	if err := r.Bind("device-tpm", TPM{EK: "ek-2", Key: "key-a"}); !errors.Is(err, ErrOtherTPM) {
+		t.Errorf("перепривязка к другому TPM: %v", err)
+	}
+	if err := r.Bind("device-tpm", TPM{EK: "ek-1", AK: []byte("ak-new"), Key: "key-a"}); err != nil {
+		t.Errorf("тот же TPM, новый AK: %v", err)
+	}
+	if err := r.Bind("nobody", TPM{EK: "ek-1"}); !errors.Is(err, ErrUnknown) {
+		t.Errorf("привязка неизвестного клиента: %v", err)
+	}
+	r.Revoke("device-tpm", "проверка", start)
+	if err := r.Bind("device-tpm", TPM{EK: "ek-1", Key: "key-b"}); err != nil {
+		t.Errorf("новый заверенный ключ отозванного: %v", err)
+	}
+	if !r.Access()["device-tpm"].Revoked {
+		t.Error("привязка вернула отозванного клиента")
+	}
+}
+
+func TestRenewalMovesTPMKey(t *testing.T) {
+	r := bound(t)
+	later := start.Add(16 * time.Hour)
+	if err := renew(r, "a1", "key-b", keyed("device-tpm", "b2", "key-b", later), later); err != nil {
+		t.Fatal(err)
+	}
+	if tpm, _ := r.Bound("device-tpm"); tpm.Key != "key-b" {
+		t.Errorf("после обновления заверен ключ %s", tpm.Key)
+	}
+	// Прежний ключ больше не заверен: сертификат на него администратору не выпустить.
+	if err := r.Enroll(keyed("device-tpm", "c3", "key-a", later), later); !errors.Is(err, ErrNotInTPM) {
+		t.Errorf("сертификат на прежний ключ: %v", err)
+	}
+}
+
+func TestRestoreKeepsTPM(t *testing.T) {
+	r := bound(t)
+	r.Revoke("device-tpm", "проверка", start)
+	if err := r.Restore(keyed("device-tpm", "b2", "key-soft", start), start); !errors.Is(err, ErrNotInTPM) {
+		t.Errorf("возврат с ключом не из TPM: %v", err)
+	}
+	if err := r.Restore(keyed("device-tpm", "c3", "key-a", start), start); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Bound("device-tpm"); !ok {
+		t.Error("после возврата пропала привязка к TPM")
+	}
+}
+
+func TestTPMSurvivesRestart(t *testing.T) {
+	r := bound(t)
+	data, err := json.Marshal(r.Save())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved Saved
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Load(saved, overlap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tpm, ok := restored.Bound("device-tpm"); !ok || tpm.EK != "ek-1" || string(tpm.AK) != "ak" || tpm.Key != "key-a" {
+		t.Errorf("после перезапуска: %+v", tpm)
+	}
+}

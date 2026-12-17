@@ -3,15 +3,18 @@
 Контейнер запускается с TPM_STATE устройства device-tpm: entrypoint.sh поднимает его TPM.
 """
 
+import json
 import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+import unix_http
 from device import Device
 from renewal import renew
 from test_access import CA, CERTS, HOST
+from test_revocation import CONTROL_SOCKET
 
 ID = "device-tpm"
 OWN = CERTS / "devices" / ID
@@ -30,6 +33,14 @@ class TpmTest(unittest.TestCase):
         client.connect()
         self.addCleanup(client.close)
         return client
+
+    def test_registry_knows_key_is_in_tpm(self):
+        """make tpm-device прошёл аттестацию, и реестр привязал устройство к его TPM (решение 090)."""
+        status, body = unix_http.request(CONTROL_SOCKET, "GET", "/clients")
+        self.assertEqual(status, 200)
+        clients = {state["client"]: state for state in json.loads(body)}
+        self.assertTrue(clients[ID]["tpm"], "реестр не знает, что ключ устройства в TPM")
+        self.assertFalse(clients["device-001"]["tpm"])
 
     def test_key_file_is_not_a_key(self):
         """В файле не сам ключ, а его копия, зашифрованная ключом TPM. Без TPM её не прочитать."""

@@ -83,12 +83,12 @@ func (v Vendor) Challenge(ekCertificate, akPublic []byte) (*Challenge, error) {
 	return &Challenge{Blob: blob, secret: secret, ek: hex.EncodeToString(digest[:]), ak: ak, akRaw: akPublic}, nil
 }
 
-// Proof - ответ устройства на задачу.
+// Proof - ответ устройства на задачу. В JSON байты в base64.
 type Proof struct {
-	Secret    []byte // расшифрованное TPM
-	KeyPublic []byte // TPM2B_PUBLIC ключа устройства
-	Attest    []byte // справка TPM2_Certify о нём
-	Signature []byte // её подпись ключом AK
+	Secret    []byte `json:"secret"`     // расшифрованное TPM
+	KeyPublic []byte `json:"key_public"` // TPM2B_PUBLIC ключа устройства
+	Attest    []byte `json:"attest"`     // справка TPM2_Certify о нём
+	Signature []byte `json:"signature"`  // её подпись ключом AK
 }
 
 // Binding - что запоминает реестр: какой TPM, какой AK и какой ключ в нём заверен.

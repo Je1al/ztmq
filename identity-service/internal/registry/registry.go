@@ -32,6 +32,8 @@ var (
 	ErrStale    = errors.New("сертификат, который обновляют, больше не действует")
 	ErrTooMany  = errors.New("слишком частые обновления")
 	ErrReplaced = errors.New("этот сертификат уже заменён новым")
+	ErrNotInTPM = errors.New("ключ сертификата не тот, что заверил TPM клиента")
+	ErrOtherTPM = errors.New("клиент уже привязан к другому TPM")
 )
 
 // Registry - реестр. Одновременно им может пользоваться только одна горутина.
@@ -50,6 +52,16 @@ type record struct {
 	Revocation *Revocation `json:"revocation,omitempty"`
 	// Renewals: номер прежнего сертификата и на что его заменили.
 	Renewals map[string]Renewal `json:"renewals,omitempty"`
+	// TPM - если ключ клиента живёт в TPM и это доказано аттестацией (решение 090).
+	TPM *TPM `json:"tpm,omitempty"`
+}
+
+// TPM - к какому TPM привязан клиент. Сертификат такому клиенту выдаётся только на ключ,
+// который заверил этот TPM.
+type TPM struct {
+	EK  string `json:"ek"`  // SHA-256 сертификата EK: какой это TPM
+	AK  []byte `json:"ak"`  // открытая часть ключа аттестации AK (TPM2B_PUBLIC)
+	Key string `json:"key"` // SHA-256 ключа, который TPM заверил последним
 }
 
 // Revocation - отзыв клиента.
@@ -65,8 +77,15 @@ func New(overlap time.Duration) *Registry {
 
 // Enroll добавляет новый сертификат. Прежние сертификаты клиента действуют ещё overlap.
 // Известный сертификат ничего не меняет: команды выпуска регистрируют всё, что лежит на диске.
-// Отозванного клиента не возвращает: для этого нужен Restore.
+// Отозванного клиента не возвращает: для этого нужен Restore. Клиенту, привязанному к TPM,
+// принимает только сертификат на ключ, который этот TPM заверил.
 func (r *Registry) Enroll(certificate Certificate, now time.Time) error {
+	return r.enroll(certificate, now, true)
+}
+
+// enroll - Enroll; checkTPM false только при обновлении: там новый ключ сверяет со справкой
+// TPM вызывающий.
+func (r *Registry) enroll(certificate Certificate, now time.Time, checkTPM bool) error {
 	if !now.Before(certificate.NotAfter) {
 		return ErrExpired
 	}
@@ -77,6 +96,9 @@ func (r *Registry) Enroll(certificate Certificate, now time.Time) error {
 	}
 	if c.Revocation != nil {
 		return ErrRevoked
+	}
+	if checkTPM && c.TPM != nil && certificate.Key != c.TPM.Key {
+		return ErrNotInTPM
 	}
 	if _, known := c.Certificates[certificate.Serial]; known {
 		return nil
@@ -179,11 +201,14 @@ func (r *Registry) Renew(parent string, next Certificate, renewal Renewal, now t
 	if err := r.CheckRenewal(next.Client, parent, now); err != nil {
 		return "", err
 	}
-	if err := r.Enroll(next, now); err != nil {
+	if err := r.enroll(next, now, false); err != nil {
 		return "", err
 	}
 	renewal.Serial, renewal.At, renewal.ExpiresAt = next.Serial, now, next.NotAfter.Unix()
 	c := r.clients[next.Client]
+	if c.TPM != nil {
+		c.TPM.Key = next.Key // новый ключ заверен тем же TPM, это проверил вызывающий
+	}
 	if c.Renewals == nil {
 		c.Renewals = map[string]Renewal{}
 	}
@@ -198,16 +223,49 @@ func (r *Registry) Restore(certificate Certificate, now time.Time) error {
 	if !now.Before(certificate.NotAfter) {
 		return ErrExpired
 	}
-	if c, ok := r.clients[certificate.Client]; ok && c.Revocation != nil {
-		if _, old := c.Certificates[certificate.Serial]; old {
+	var tpm *TPM
+	if c, ok := r.clients[certificate.Client]; ok {
+		if _, old := c.Certificates[certificate.Serial]; old && c.Revocation != nil {
 			return fmt.Errorf("%w: этот сертификат выпущен до отзыва, нужен новый", ErrRevoked)
+		}
+		// TPM у устройства тот же: вор не мог унести из него ключ, поэтому привязка остаётся.
+		if tpm = c.TPM; tpm != nil && certificate.Key != tpm.Key {
+			return ErrNotInTPM
 		}
 	}
 	r.clients[certificate.Client] = &record{
 		Certificates: map[string]int64{certificate.Serial: certificate.NotAfter.Unix()},
 		Current:      certificate.Serial,
+		TPM:          tpm,
 	}
 	return nil
+}
+
+// Bind привязывает клиента к TPM: его ключ заверен аттестацией. Клиент уже должен быть в
+// реестре. Привязку к другому TPM не меняет: это сделал бы только тот, кто подменил устройство.
+// Отзыв не снимает: отозванному клиенту Bind только запоминает новый заверенный ключ, а
+// вернуть его может лишь Restore.
+func (r *Registry) Bind(client string, tpm TPM) error {
+	c, ok := r.clients[client]
+	if !ok {
+		return ErrUnknown
+	}
+	if c.TPM != nil && c.TPM.EK != tpm.EK {
+		return ErrOtherTPM
+	}
+	if c.Certificates[c.Current] == 0 {
+		return ErrUnknown
+	}
+	c.TPM = &tpm
+	return nil
+}
+
+// Bound возвращает привязку клиента к TPM, если она есть.
+func (r *Registry) Bound(client string) (TPM, bool) {
+	if c, ok := r.clients[client]; ok && c.TPM != nil {
+		return *c.TPM, true
+	}
+	return TPM{}, false
 }
 
 // Revoke отзывает клиента вместе со всеми его сертификатами. Неизвестное имя - ошибка:
@@ -250,13 +308,14 @@ func (r *Registry) Prune(now time.Time) {
 type Access struct {
 	Revoked      bool             `json:"revoked"`
 	Certificates map[string]int64 `json:"certificates"`
+	TPM          bool             `json:"tpm"` // ключ клиента в TPM, это доказано аттестацией
 }
 
 // Access возвращает данные для политики.
 func (r *Registry) Access() map[string]Access {
 	access := make(map[string]Access, len(r.clients))
 	for id, c := range r.clients {
-		access[id] = Access{Revoked: c.Revocation != nil, Certificates: maps.Clone(c.Certificates)}
+		access[id] = Access{Revoked: c.Revocation != nil, Certificates: maps.Clone(c.Certificates), TPM: c.TPM != nil}
 	}
 	return access
 }
@@ -268,13 +327,14 @@ type State struct {
 	ExpiresAt  time.Time   `json:"expires_at"`
 	Replaced   int         `json:"replaced"` // сколько прежних сертификатов ещё принимается
 	Revocation *Revocation `json:"revocation,omitempty"`
+	TPM        bool        `json:"tpm"`
 }
 
 // Snapshot возвращает состояние всех клиентов по алфавиту.
 func (r *Registry) Snapshot(now time.Time) []State {
 	states := make([]State, 0, len(r.clients))
 	for id, c := range r.clients {
-		state := State{Client: id, Serial: c.Current, ExpiresAt: time.Unix(c.Certificates[c.Current], 0).UTC()}
+		state := State{Client: id, Serial: c.Current, ExpiresAt: time.Unix(c.Certificates[c.Current], 0).UTC(), TPM: c.TPM != nil}
 		if c.Revocation != nil {
 			revocation := *c.Revocation
 			state.Revocation = &revocation
@@ -302,7 +362,7 @@ func (r *Registry) Save() Saved {
 	for id, c := range r.clients {
 		saved.Clients[id] = record{
 			Certificates: maps.Clone(c.Certificates), Current: c.Current,
-			Revocation: c.Revocation, Renewals: maps.Clone(c.Renewals),
+			Revocation: c.Revocation, Renewals: maps.Clone(c.Renewals), TPM: c.TPM,
 		}
 	}
 	return saved
@@ -318,7 +378,7 @@ func Load(saved Saved, overlap time.Duration) (*Registry, error) {
 		if _, ok := c.Certificates[c.Current]; id == "" || !ok {
 			return nil, fmt.Errorf("клиент %q: нет действующего сертификата", id)
 		}
-		r.clients[id] = &record{Certificates: c.Certificates, Current: c.Current, Revocation: c.Revocation, Renewals: c.Renewals}
+		r.clients[id] = &record{Certificates: c.Certificates, Current: c.Current, Revocation: c.Revocation, Renewals: c.Renewals, TPM: c.TPM}
 	}
 	return r, nil
 }

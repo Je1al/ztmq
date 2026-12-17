@@ -69,7 +69,7 @@ ca: # Только CA, при первом запуске он создаётс�
 # Выпускает только то, чего нет или что прожило две трети срока. Устройства, брокер и сервисы
 # потом обновляются сами, операторам новый сертификат выдаёт эта команда.
 certs: ca ## Выпустить недостающие сертификаты на 24 часа
-	@mkdir -p deploy/certs
+	@mkdir -p deploy/certs deploy/certs/tpm-vendor
 	$(COMPOSE) run --rm issuer broker
 	$(COMPOSE) run --rm issuer identity
 	@set -e; for id in $(DEVICES); do $(COMPOSE) run --rm issuer device "$$id"; done
@@ -84,15 +84,27 @@ emulator: ## Запустить эмулятор: make emulator ID=device-002 [C
 	$(if $(filter compose,$(IN)),$(COMPOSE) run --rm --build $(TPM_ENV) emulator,$(CLIENT)) device.py --host mosquitto --certs /certs --id $(ID) $(if $(COUNT),--count $(COUNT))
 
 # Ключ такого устройства создаёт его TPM, а сертификат CA выпускает по запросу, подписанному этим
-# ключом. Повторный запуск выпускает новый сертификат для того же ключа.
+# ключом. Сначала identity-сервис проверяет аттестацию: TPM настоящий, и ключ в нём (решение 090).
+# Шаги идут по очереди через файлы в папке attest устройства: один TPM нельзя открыть в двух
+# контейнерах сразу. Задача одноразовая, поэтому файлы можно не убирать. Повторный запуск
+# выпускает новый сертификат для того же ключа.
+TPM_DEVICE = $(COMPOSE) run --rm -T -e TPM_STATE=/certs/devices/$(ID)/tpm emulator
+ATTEST = deploy/certs/devices/$(ID)/attest
 tpm-device: ca ## Устройство с TPM: make tpm-device ID=device-tpm-1
-	@mkdir -p deploy/secrets/tpm-vendor deploy/certs/devices/$(ID)/tpm
+	@mkdir -p deploy/secrets/tpm-vendor deploy/certs/devices/$(ID)/tpm deploy/certs/tpm-vendor $(ATTEST)
 	@chmod 700 deploy/secrets/tpm-vendor
 	$(COMPOSE) build -q emulator
 	$(COMPOSE) run --rm tpm-factory /certs/devices/$(ID)/tpm
-	$(COMPOSE) run --rm -e TPM_STATE=/certs/devices/$(ID)/tpm emulator tpm.py request $(ID) /certs/devices/$(ID)
-	$(COMPOSE) run --rm issuer --csr device $(ID)
+	@# Identity-сервису нужны только сертификаты «производителя», без ключей.
+	@cat deploy/secrets/tpm-vendor/swtpm-localca-rootca-cert.pem deploy/secrets/tpm-vendor/issuercert.pem \
+	  > deploy/certs/tpm-vendor/vendor.pem
 	$(COMPOSE) up -d --wait identity
+	$(TPM_DEVICE) tpm.py attest-begin $(ID) > $(ATTEST)/begin.json
+	$(IDENTITY) attest begin $(ID) < $(ATTEST)/begin.json > $(ATTEST)/challenge.json
+	$(TPM_DEVICE) tpm.py attest-prove $(ID) /certs/devices/$(ID) < $(ATTEST)/challenge.json > $(ATTEST)/proof.json
+	$(IDENTITY) attest finish $(ID) < $(ATTEST)/proof.json > /dev/null
+	@echo "Аттестация пройдена: ключ $(ID) в TPM от известного производителя"
+	$(COMPOSE) run --rm issuer --csr device $(ID)
 	@$(ENROLL) < deploy/certs/devices/$(ID)/tls.crt
 
 watch: ## Показывать телеметрию всех устройств от имени оператора
