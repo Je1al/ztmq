@@ -107,6 +107,9 @@ check "и больше ничего не может" probe telemetry sys-scan re
 
 echo "Аварии"
 # Датчик работает всё это время. Пауза между его подключениями не меньше 5 секунд.
+# Под должен вернуться не позже чем через 40 секунд. Брокер возвращается за 14-24 (решение 087),
+# а без порога медленный запуск было бы видно только по тому, что датчик не успел дослать.
+slowest=40
 outage() { # outage <название> <команда, которая ломает>...
   local name=$1 started
   shift
@@ -125,12 +128,13 @@ outage() { # outage <название> <команда, которая лома�
   jq -e '.taken > 50' <<< "$result" > /dev/null || { echo "        нет результата: $result"; return 1; }
   echo "        $name: под готов через $back с, перерыв у датчика $(jq .longest_gap_s <<< "$result") с," \
     "снято $(jq .taken <<< "$result"), не доставлено $(jq '.taken - .confirmed' <<< "$result")," \
-    "оператор пропустил $(jq .missed_by_operator <<< "$result")"
+    "оператор пропустил $(jq .missed_by_operator <<< "$result"), досылка $(jq .finished_after_end_s <<< "$result") с после конца"
+  [ "$back" -le "$slowest" ] || { echo "        под вернулся позже чем через $slowest с"; return 1; }
   return "$code"
 }
 measured() { # как check, но печатает и результат измерения
   local name=$1 out
-  if out=$(outage "$@"); then echo "  ok    $name: ни одно показание не потеряно"; else echo "  FAIL  $name"; failed=1; fi
+  if out=$(outage "$@"); then echo "  ok    $name: ни одно показание не потеряно, под вернулся вовремя"; else echo "  FAIL  $name"; failed=1; fi
   echo "$out"
 }
 kill_container() { # kill_container <контейнер>: аварийная остановка, как при ошибке в программе

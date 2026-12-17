@@ -164,12 +164,28 @@ def outage(client_id, seconds):
     sensor.start()
     accepted, end = [], time.monotonic() + float(seconds)
     print("outage started", file=sys.stderr, flush=True)
-    while time.monotonic() < end or (sensor.waiting and time.monotonic() < end + 60):
+
+    def going():
+        """После конца датчик досылает накопленное. Когда переподключиться, он решает сам
+        (паузы 5, 10, 20, 40 с), и перерыв может оказаться вдвое длиннее аварии. Отправляет
+        он в своём темпе, на одно показание быстрее, чем снимает. Поэтому ждём минуту, а если
+        он в этот момент ещё отправляет, то и дольше, до трёх минут (решение 087). Застрявший
+        или так и не подключившийся датчик проверку проваливает."""
+        now = time.monotonic()
+        if now < end:
+            return True
+        if not sensor.waiting:
+            return False
+        sending = accepted and now - accepted[-1] < 5
+        return now < end + 60 or (sending and now < end + 180)
+
+    while going():
         before = sensor.sent
         sensor.step()
         if sensor.sent > before:
             accepted.append(time.monotonic())
         time.sleep(0.25)
+    finished = time.monotonic() - end
     sensor.stop()
     time.sleep(1)
     operator.close()
@@ -178,6 +194,7 @@ def outage(client_id, seconds):
         "taken": taken, "confirmed": sensor.sent, "unconfirmed": len(sensor.waiting),
         "missed_by_operator": len(set(range(sensor.sent)) - received),
         "longest_gap_s": round(max(b - a for a, b in zip(accepted, accepted[1:])), 1),
+        "finished_after_end_s": round(finished, 1),  # сколько после конца заняла досылка
     }, sys.stdout)
     print()
     return 0 if not sensor.waiting and taken == sensor.sent else 1
