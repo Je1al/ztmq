@@ -329,10 +329,34 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     command: ["device.py", "--host", "mosquitto", "--certs", "/certs"]
+    tmpfs: [/tmp]
     volumes:
       - ./certs:/certs:ro
-      - ./certs/devices:/certs/devices # «память» устройств: новые ключи они сохраняют сами
+      # «Память» устройств: новые ключи они сохраняют сами. Тут же состояние TPM, если он есть.
+      - ./certs/devices:/certs/devices
     networks: [mqtt]
+
+  # «Завод»: делает устройству TPM с сертификатом EK от нашего «производителя» TPM.
+  # Запускает make tpm-device. Сеть ему не нужна.
+  tpm-factory:
+    image: ztmq-emulator
+    profiles: [tools]
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none
+    entrypoint: ["/bin/bash", "/tpm/manufacture.sh"]
+    tmpfs: [/tmp]
+    volumes:
+      - ./tpm:/tpm:ro
+      - ./secrets/tpm-vendor:/vendor # CA «производителя»: в кластер и к устройствам не попадает
+      - ./certs/devices:/certs/devices
+
+  # Проверки устройства с TPM: make test. Чей TPM, задаёт make через TPM_STATE.
+  tpm-check:
+    extends: emulator
+    command: ["-m", "unittest", "-v", "test_tpm"]
 
   # Проверки политики: make test-policy. Сеть не нужна.
   policy-test:

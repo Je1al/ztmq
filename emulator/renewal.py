@@ -14,6 +14,8 @@ import ssl
 import subprocess
 from pathlib import Path
 
+import tpm
+
 
 class RenewalRefused(Exception):
     """Сервис отказал в обновлении."""
@@ -45,13 +47,16 @@ def save(path, data, mode=0o644):
 
 def create_request(device_id, key_file):
     """Возвращает запрос на сертификат (CSR) в PEM. Ключ P-256 берёт из key_file, а если его
-    там ещё нет, создаёт."""
+    там ещё нет, создаёт: в TPM, если он у устройства есть, иначе обычный (решение 089)."""
     key_file = Path(key_file)
     if not key_file.exists():
-        key = subprocess.run(
-            ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"],
-            check=True, capture_output=True,
-        ).stdout
+        if tpm.active():
+            key = tpm.create_key()  # в файле не сам ключ, а его копия, понятная только этому TPM
+        else:
+            key = subprocess.run(
+                ["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"],
+                check=True, capture_output=True,
+            ).stdout
         save(key_file, key, 0o600)  # ключ читает только владелец
     return subprocess.run(
         ["openssl", "req", "-new", "-key", str(key_file), "-subj", f"/CN={device_id}",

@@ -52,7 +52,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator tpm-device watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -78,8 +78,22 @@ certs: ca ## Выпустить недостающие сертификаты н
 	$(COMPOSE) up -d --wait --build identity
 	@cat $(DEVICES:%=deploy/certs/devices/%/tls.crt) $(OPERATORS:%=deploy/certs/operators/%/tls.crt) | $(ENROLL)
 
+# У устройства с TPM он запускается вместе с эмулятором (решение 089).
+TPM_ENV = $(if $(wildcard deploy/certs/devices/$(ID)/tpm/tpm2-00.permall),-e TPM_STATE=/certs/devices/$(ID)/tpm)
 emulator: ## Запустить эмулятор: make emulator ID=device-002 [COUNT=3], остановка Ctrl+C
-	$(CLIENT) device.py --host mosquitto --certs /certs --id $(ID) $(if $(COUNT),--count $(COUNT))
+	$(if $(filter compose,$(IN)),$(COMPOSE) run --rm --build $(TPM_ENV) emulator,$(CLIENT)) device.py --host mosquitto --certs /certs --id $(ID) $(if $(COUNT),--count $(COUNT))
+
+# Ключ такого устройства создаёт его TPM, а сертификат CA выпускает по запросу, подписанному этим
+# ключом. Повторный запуск выпускает новый сертификат для того же ключа.
+tpm-device: ca ## Устройство с TPM: make tpm-device ID=device-tpm-1
+	@mkdir -p deploy/secrets/tpm-vendor deploy/certs/devices/$(ID)/tpm
+	@chmod 700 deploy/secrets/tpm-vendor
+	$(COMPOSE) build -q emulator
+	$(COMPOSE) run --rm tpm-factory /certs/devices/$(ID)/tpm
+	$(COMPOSE) run --rm -e TPM_STATE=/certs/devices/$(ID)/tpm emulator tpm.py request $(ID) /certs/devices/$(ID)
+	$(COMPOSE) run --rm issuer --csr device $(ID)
+	$(COMPOSE) up -d --wait identity
+	@$(ENROLL) < deploy/certs/devices/$(ID)/tls.crt
 
 watch: ## Показывать телеметрию всех устройств от имени оператора
 	$(CLIENT) console.py --host mosquitto --certs /certs --id operator-1 watch
@@ -178,6 +192,9 @@ test: test-policy test-trust test-identity up test-faults ## Запустить 
 	$(COMPOSE) up -d --wait trust
 	$(COMPOSE) run --rm trust-check
 	$(COMPOSE) run --rm identity-check
+	@$(MAKE) --no-print-directory tpm-device ID=device-tpm
+	$(COMPOSE) exec -T trust /trust-service reset device-tpm
+	$(COMPOSE) run --rm -e TPM_STATE=/certs/devices/device-tpm/tpm tpm-check
 	@bash deploy/test-restarts.sh
 	@$(MAKE) --no-print-directory test-rotation
 	@$(MAKE) --no-print-directory test-outages

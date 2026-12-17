@@ -1,0 +1,17 @@
+# OpenSSL с двумя провайдерами: обычным и tpm2. С ним OpenSSL и Python читают файл ключа в формате
+# TSS2: это не сам ключ, а его копия, зашифрованная ключом TPM. Подпись делает TPM. Подключает
+# entrypoint.sh, когда у устройства есть TPM.
+openssl_conf = openssl_init
+
+[openssl_init]
+providers = provider_sect
+
+[provider_sect]
+default = default_sect
+tpm2 = tpm2_sect
+
+[default_sect]
+activate = 1
+
+[tpm2_sect]
+activate = 1
