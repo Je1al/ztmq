@@ -77,6 +77,7 @@ flowchart LR
 - [x] Подпись образов в CI, запрет неподписанных в кластере
 - [x] GitOps: кластер сам берёт проверенную и подписанную конфигурацию
 - [x] Удостоверения SPIFFE у сервисов: паролей и ключей для выпуска сертификатов в кластере нет
+- [x] Сравнение с AWS IoT Core и Device Defender
 
 ## Быстрый старт
 
@@ -100,6 +101,7 @@ make emulator
 Как считается доверие: [docs/trust-model.md](docs/trust-model.md).
 Какие атаки система ловит, а какие нет: [docs/experiments/](docs/experiments/README.md).
 Сколько стоит проверка каждой операции: [docs/measurements/](docs/measurements/README.md).
+Чем ZTMQ отличается от AWS IoT Core и Device Defender: [docs/comparison-aws.md](docs/comparison-aws.md).
 
 ## Безопасность
 
