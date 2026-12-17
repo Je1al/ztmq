@@ -8,4 +8,15 @@ demo() { docker compose -f deploy/compose.yaml run --rm -T emulator demo.py "$@"
 denied() { docker compose -f deploy/compose.yaml logs --no-log-prefix --since 20s mosquitto | grep -o 'deny .*'; }
 # Устройство, которое работает в фоне и не трогает терминал (make emulator ждёт Ctrl+C)
 device() { ( docker compose -f deploy/compose.yaml run --rm -T emulator device.py --host mosquitto --certs /certs --id "$1" < /dev/null & ); }
+# request_cert <под> <имя>: просит у CA сертификат сервера с этим именем по удостоверению SPIFFE
+# пода, тем же способом, что rotator. Печатает выданный сертификат или ответ CA.
+request_cert() {
+  kubectl -n ztmq exec "$1" -c rotator -- bash -c '
+    bash /scripts/make-request.sh services /svid /tmp/demo.key "$1" "$1" > /tmp/demo.request &&
+      curl -sS --max-time 20 --cacert /certs/ca/root_ca.crt -H "Content-Type: application/json" \
+        -d @/tmp/demo.request https://step-ca:9000/1.0/sign > /tmp/demo.answer
+    if jq -e .crt /tmp/demo.answer > /dev/null; then jq -r .crt /tmp/demo.answer | step certificate inspect --short -
+    else echo "CA отказал: $(jq -r .message /tmp/demo.answer | sed "s/^The request could not be completed: //")"; fi
+    rm -f /tmp/demo.key /tmp/demo.request /tmp/demo.answer' - "$2"
+}
 clear

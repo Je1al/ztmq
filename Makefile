@@ -302,10 +302,10 @@ k8s-down: ## Остановить кластер, данные сохраняю�
 k8s-delete: ## Удалить кластер вместе со всеми данными
 	k3d cluster delete ztmq
 
-# Сцены 1-5 идут в Docker Compose (make up), 6-7 в кластере (make k8s-up IMAGES=signed).
+# Сцены 1-5 идут в Docker Compose (make up), 6-8 в кластере (make k8s-up IMAGES=signed).
 # Нужен agg: brew install agg. Записи в deploy/demo/out, они в git не попадают.
 SCENES ?= 1-mtls 2-topics 3-trust 4-revoke 5-theft
-demo: ## Записать сцены демонстрации: make demo [SCENES="6-signed 7-gitops"]
+demo: ## Записать сцены демонстрации: make demo [SCENES="6-signed 7-gitops 8-spiffe"]
 	@$(COMPOSE) build -q emulator
 	@mkdir -p deploy/demo/out
 	@for s in $(SCENES); do echo "Запись: $$s"; python3 deploy/demo/record.py $$s deploy/demo/out/$$s.cast || exit 1; done

@@ -89,4 +89,16 @@ SCENES = {
         ("run", "kubectl apply -f deploy/demo/k8s/backdoor.yaml"),
         ("pause", 2),
     ]),
+    "8-spiffe": ("Kubernetes: у сервисов нет паролей", [
+        ("say", "8. Все секреты кластера"),
+        ("run", "kubectl get secrets -A"),
+        ("say", "Только ключи самих CA. Паролей, по которым сервисы получают сертификаты, нет"),
+        ("say", "Брокер доказывает, кто он, удостоверением SPIFFE: SPIRE выдаёт его только этому поду, на час"),
+        ("run", "kubectl -n ztmq exec broker-0 -c rotator -- step certificate inspect --short /svid/svid.pem"),
+        ("say", "По удостоверению CA выдаёт брокеру его собственный сертификат, и не дольше, чем живёт оно само"),
+        ("run", "request_cert broker-0 mosquitto"),
+        ("say", "А сертификат identity-сервиса не выдаёт, хотя просит тот же под тем же способом"),
+        ("run", "request_cert broker-0 identity"),
+        ("pause", 2),
+    ]),
 }
