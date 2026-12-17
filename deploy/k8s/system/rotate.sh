@@ -2,6 +2,9 @@
 # Выпускает сертификаты брокера или identity-сервиса при запуске пода и обновляет их, когда
 # прошло две трети срока. Ключи лежат в памяти пода: на диск и в секреты кластера они не попадают.
 # Какие сертификаты выпускать, задаёт ROTATE: broker, identity или оба через пробел.
+#
+# Право на выпуск - удостоверение SPIFFE пода в /svid, пароля нет. CA выпускает по нему только
+# сертификат этого сервиса и не дольше, чем живёт само удостоверение (решение 085).
 set -uo pipefail
 root=/certs/ca/root_ca.crt
 
@@ -22,7 +25,7 @@ issue() { # issue <папка> <имя> <SAN>...
   local dir=$1 new=$1/.new
   shift
   mkdir -p "$new" &&
-    bash /scripts/make-request.sh services /issuer/services.json "$new/tls.key" "$@" > "$new/request" &&
+    bash /scripts/make-request.sh services /svid "$new/tls.key" "$@" > "$new/request" &&
     curl -sS --max-time 20 --cacert "$root" -H 'Content-Type: application/json' -d @"$new/request" \
       -o "$new/answer" https://step-ca:9000/1.0/sign &&
     jq -ej 'if .certChain then .certChain | add else error(.message) end' "$new/answer" > "$new/tls.crt" &&

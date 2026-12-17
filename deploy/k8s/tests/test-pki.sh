@@ -38,9 +38,20 @@ check "контроль: открытая часть ключа админист
   grep -qF -- "$(jq -r .x $offline/devices.json)" "$tmp/everything"
 check "ключа администратора для устройств нет" admin_absent $offline/devices.json
 check "ключа администратора для операторов нет" admin_absent $offline/operators.json
+# Сервисы получают сертификаты по удостоверению SPIFFE (решения 085 и 086), ключей у них нет.
+gone() { k get secrets -A -o name | grep -E '/(server-issuer|renewal-key)$'; [ $? -eq 1 ]; }
+check "секретов server-issuer и renewal-key нет" gone
+# Закрытый ключ JWK - это JSON с полями kty и d, бывает и внутри другого JSON. Ищем во всех секретах.
+private_jwk() { jq -r '[.items[] | .data // {} | .[] | @base64d | (try fromjson catch null) | .. | objects | select(.kty and .d)] | length'; }
+sample() { jq -n --rawfile key $offline/devices.json '{items: [{data: {"key.json": ($key | @base64)}}]}'; }
+check "контроль: закрытый ключ JWK проверка находит" answer 1 eval 'sample | private_jwk'
+check "ни одного закрытого ключа JWK в кластере нет" answer 0 eval 'k get secrets -A -o json | private_jwk'
 ca() { k -n ztmq-pki exec step-ca-0 -c step-ca -- "$@"; }
 provisioners() { ca curl -sS --cacert /secrets/root_ca.crt https://step-ca:9000/provisioners; }
 check "контроль: CA показывает четыре провижинера" answer 4 eval 'provisioners | jq ".provisioners | length"'
+check "по ключу JWK выпускает только администратор, сервисы по удостоверению SPIFFE (X5C)" \
+  answer "services:X5C devices:JWK operators:JWK renewals:X5C" \
+  eval 'provisioners | jq -r "[.provisioners[] | \"\(.name):\(.type)\"] | join(\" \")"'
 check "зашифрованных ключей CA никому не раздаёт" answer 0 eval \
   'provisioners | jq "[.provisioners[] | select(.encryptedKey)] | length"'
 check "промежуточный ключ не может создавать другие CA" \

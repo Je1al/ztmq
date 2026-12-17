@@ -35,6 +35,17 @@ patches:
   - target: {kind: StatefulSet}
     patch: |-
       - {op: remove, path: /spec/volumeClaimTemplates}
+  # Копия работает под аккаунтом настоящего брокера и получает его удостоверение SPIFFE: только
+  # с ним CA выпускает сертификат брокера (решение 085). Свой аккаунт ей не нужен.
+  - target: {kind: ServiceAccount}
+    patch: |-
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata: {name: any}
+      $patch: delete
+  - target: {kind: StatefulSet}
+    patch: |-
+      - {op: replace, path: /spec/template/spec/serviceAccountName, value: broker}
   - target: {kind: StatefulSet}
     patch: |-
       apiVersion: apps/v1
@@ -48,21 +59,19 @@ patches:
               - {name: trust-state, emptyDir: {}}
               - {name: identity-state, emptyDir: {}}
               - {name: nowhere, emptyDir: {}}
-              - {name: renewal-key, secret: {secretName: renewal-key, defaultMode: 0440}}
               - {name: identity-cert, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
               - {name: identity-socket, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
             initContainers:
-              - name: rotator
-                env:
-                  - {name: ROTATE, value: broker identity}
-                volumeMounts:
-                  - {name: identity-cert, mountPath: /certs/identity}
               - name: trust # принимает и оценивает все события, но OPA по этому адресу нет
                 volumeMounts:
                   - {name: nowhere, mountPath: /run/opa}
               - name: identity
                 image: ztmq-identity:dev
                 restartPolicy: Always
+                # Сертификаты устройств здесь не обновляются: у копии удостоверение брокера, и CA
+                # откажет. Но запуститься сервису нужно чем-то подтверждать право на выпуск.
+                env:
+                  - {name: CA_AUTH, value: spiffe}
                 securityContext:
                   allowPrivilegeEscalation: false
                   readOnlyRootFilesystem: true
@@ -77,7 +86,7 @@ patches:
                   - {name: opa-socket, mountPath: /run/opa}
                   - {name: identity-socket, mountPath: /run/identity}
                   - {name: identity-state, mountPath: /var/lib/identity}
-                  - {name: renewal-key, mountPath: /run/renewal}
+                  - {name: svid, mountPath: /svid, readOnly: true}
                   - {name: root-ca, mountPath: /certs/ca}
                   - {name: identity-cert, mountPath: /certs/identity, readOnly: true}
             containers:

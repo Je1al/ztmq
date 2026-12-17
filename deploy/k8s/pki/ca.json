@@ -16,7 +16,7 @@
   "authority": {
     "provisioners": [
       {
-        "type": "JWK",
+        "type": "X5C",
         "name": "services",
         "claims": {
           "minTLSCertDuration": "5m0s",
@@ -27,7 +27,7 @@
         },
         "options": {
           "x509": {
-            "templateFile": "/templates/service.tpl"
+            "templateFile": "/templates/spiffe-service.tpl"
           }
         }
       },
@@ -64,7 +64,7 @@
         }
       },
       {
-        "type": "JWK",
+        "type": "X5C",
         "name": "renewals",
         "claims": {
           "minTLSCertDuration": "5m0s",
@@ -75,7 +75,7 @@
         },
         "options": {
           "x509": {
-            "templateFile": "/templates/device.tpl"
+            "templateFile": "/templates/spiffe-device.tpl"
           }
         }
       }

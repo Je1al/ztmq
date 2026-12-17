@@ -1,0 +1,78 @@
+# Самозванец у CA: под в ztmq со своим удостоверением SPIFFE, но не брокера и не identity-сервиса.
+# Сеть пускает его к CA (метка ztmq/needs-ca), и он просит серверный сертификат брокера и
+# сертификат устройства, как rotator и identity-сервис. Отказать должен сам CA. Печатает по строке
+# на запрос: «выпущен» или причину отказа. Имена настроек с суффиксом подставляет test-ca-spiffe.sh.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ca-impostor
+  labels:
+    ztmq/spiffe: "true"
+    ztmq/needs-ca: "true"
+spec:
+  serviceAccountName: spiffe-check
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 0
+  enableServiceLinks: false
+  hostAliases:
+    - ip: 10.43.0.90 # ../pki/step-ca.yaml
+      hostnames: [step-ca]
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    seccompProfile:
+      type: RuntimeDefault
+  initContainers:
+    - name: svid
+      image: ghcr.io/spiffe/spiffe-helper:0.12.4@sha256:8c63bb63f61c00ab79080fd7dea80cecb47558989c2b8d84f6a6d0dc7a1fba32
+      restartPolicy: Always
+      args: [-config, /etc/spiffe-helper/spiffe-helper.conf]
+      startupProbe:
+        httpGet: {path: /ready, port: 8090}
+        periodSeconds: 1
+        failureThreshold: 120
+      securityContext: &limits
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      volumeMounts:
+        - {name: helper-config, mountPath: /etc/spiffe-helper}
+        - {name: spiffe, mountPath: /spiffe-workload-api, readOnly: true}
+        - {name: svid, mountPath: /svid}
+  containers:
+    - name: ask
+      image: smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+      command:
+        - bash
+        - -c
+        - |
+          ask() { # ask <провижинер> <имя> <SAN>...
+            bash /scripts/make-request.sh "$1" /svid /tmp/key "${@:2}" > /tmp/request &&
+              curl -sS --max-time 20 --cacert /certs/ca/root_ca.crt -H 'Content-Type: application/json' \
+                -d @/tmp/request https://step-ca:9000/1.0/sign | jq -r 'if .crt then "выпущен" else .message end'
+          }
+          ask services mosquitto mosquitto localhost 127.0.0.1
+          ask renewals device-impostor device-impostor
+      securityContext: *limits
+      volumeMounts:
+        - {name: scripts, mountPath: /scripts}
+        - {name: root-ca, mountPath: /certs/ca}
+        - {name: svid, mountPath: /svid, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+        - {name: tmp, mountPath: /home/step}
+  volumes:
+    - name: helper-config
+      configMap: {name: spiffe-helper}
+    - name: scripts
+      configMap: {name: rotator}
+    - name: root-ca
+      configMap: {name: root-ca}
+    - name: spiffe
+      csi: {driver: csi.spiffe.io, readOnly: true}
+    - name: svid
+      emptyDir: {medium: Memory, sizeLimit: 1Mi}
+    - name: tmp
+      emptyDir: {medium: Memory, sizeLimit: 1Mi}

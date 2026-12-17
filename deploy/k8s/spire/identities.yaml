@@ -15,3 +15,28 @@ spec:
   podSelector:
     matchLabels:
       ztmq/spiffe: "true"
+    matchExpressions: # identity-сервис получает удостоверение ниже, на другой срок
+      - {key: app, operator: NotIn, values: [identity]}
+---
+# Identity-сервис: удостоверение на 50 часов, а не на час (решение 086). Им он просит у CA
+# сертификаты устройств, а CA не выдаёт сертификат, который переживёт удостоверение. Агент
+# меняет удостоверение на половине срока, так что до конца всегда остаётся больше суток, и
+# устройство получает свои 24 часа.
+# Под должен ещё и работать под аккаунтом identity: метку может поставить кто угодно, кто
+# создаёт поды в ztmq, а долгое удостоверение нужно только этому аккаунту.
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: ztmq-identity
+spec:
+  spiffeIDTemplate: spiffe://{{ .TrustDomain }}/ns/{{ .PodMeta.Namespace }}/sa/{{ .PodSpec.ServiceAccountName }}
+  ttl: 50h
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: ztmq
+  podSelector:
+    matchLabels:
+      ztmq/spiffe: "true"
+      app: identity
+  workloadSelectorTemplates:
+    - k8s:sa:identity

@@ -1,6 +1,7 @@
 # Identity-сервис в своём поде: реестр сертификатов, отзыв и обновление сертификатов устройств.
-# Отдельно от брокера, чтобы ключ обновления и реестр не делили под и сеть с теми, кто принимает
-# устройства (решения 069 и 082). Реестр он передаёт в OPA по сети, с удостоверением SPIFFE.
+# Отдельно от брокера, чтобы право на выпуск сертификатов устройств и реестр не делили под и сеть
+# с теми, кто принимает устройства (решения 069 и 082). Реестр он передаёт в OPA по сети, а
+# сертификаты устройств просит у CA, и то и другое с удостоверением SPIFFE (решение 086).
 apiVersion: v1
 kind: Service
 metadata:
@@ -30,7 +31,7 @@ spec:
         - port: 8444
 ---
 # Аккаунт пода нужен ради удостоверения SPIFFE: spiffe://ztmq/ns/ztmq/sa/identity. Только с ним
-# OPA принимает реестр по сети. Токена API нет.
+# OPA принимает реестр по сети, а CA выпускает сертификаты устройств. Токена API нет.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -71,6 +72,31 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
+        # Удостоверение SPIFFE пода в файлах: по нему сервис говорит с OPA, а rotator получает
+        # сертификат для устройств.
+        - name: spiffe-helper
+          image: ghcr.io/spiffe/spiffe-helper:0.12.4@sha256:8c63bb63f61c00ab79080fd7dea80cecb47558989c2b8d84f6a6d0dc7a1fba32
+          restartPolicy: Always
+          args: [-config, /etc/spiffe-helper/spiffe-helper.conf]
+          securityContext: &limits
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          startupProbe:
+            httpGet: {path: /ready, port: 8090}
+            periodSeconds: 1
+            failureThreshold: 600 # SPIRE может ещё запускаться
+          livenessProbe:
+            httpGet: {path: /live, port: 8090}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: spiffe-helper, mountPath: /etc/spiffe-helper}
+            - {name: spiffe, mountPath: /spiffe-workload-api, readOnly: true}
+            - {name: svid, mountPath: /svid}
         # Сертификат для устройств на порту 8444, тот же rotator, что у брокера.
         - name: rotator
           image: smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
@@ -78,11 +104,7 @@ spec:
           command: [bash, /scripts/rotate.sh]
           env:
             - {name: ROTATE, value: identity}
-          securityContext: &limits
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
+          securityContext: *limits
           startupProbe:
             exec:
               command: [test, -f, /certs/identity/tls.crt]
@@ -101,36 +123,17 @@ spec:
           volumeMounts:
             - {name: scripts, mountPath: /scripts}
             - {name: root-ca, mountPath: /certs/ca}
-            - {name: server-issuer, mountPath: /issuer}
+            - {name: svid, mountPath: /svid, readOnly: true}
             - {name: identity-cert, mountPath: /certs/identity}
             - {name: rotator-tmp, mountPath: /tmp}
             - {name: rotator-tmp, mountPath: /home/step}
-        # Удостоверение SPIFFE пода в файлах, для связи с OPA.
-        - name: spiffe-helper
-          image: ghcr.io/spiffe/spiffe-helper:0.12.4@sha256:8c63bb63f61c00ab79080fd7dea80cecb47558989c2b8d84f6a6d0dc7a1fba32
-          restartPolicy: Always
-          args: [-config, /etc/spiffe-helper/spiffe-helper.conf]
-          securityContext: *limits
-          startupProbe:
-            httpGet: {path: /ready, port: 8090}
-            periodSeconds: 1
-            failureThreshold: 120
-          livenessProbe:
-            httpGet: {path: /live, port: 8090}
-            periodSeconds: 10
-          resources:
-            requests: {cpu: 5m, memory: 8Mi}
-            limits: {memory: 32Mi}
-          volumeMounts:
-            - {name: spiffe-helper, mountPath: /etc/spiffe-helper}
-            - {name: spiffe, mountPath: /spiffe-workload-api, readOnly: true}
-            - {name: svid, mountPath: /svid}
       containers:
         - name: identity
           image: ztmq-identity:dev
           env:
             - {name: OPA_URL, value: "https://opa:8182"}
             - {name: OPA_SPIFFE_ID, value: "spiffe://ztmq/ns/ztmq/sa/broker"}
+            - {name: CA_AUTH, value: spiffe} # ключа провижинера нет, право на выпуск - удостоверение
           securityContext: *limits
           ports:
             - containerPort: 8444
@@ -153,7 +156,6 @@ spec:
           volumeMounts:
             - {name: identity-socket, mountPath: /run/identity}
             - {name: state, mountPath: /var/lib/identity}
-            - {name: renewal-key, mountPath: /run/renewal}
             - {name: root-ca, mountPath: /certs/ca}
             - {name: identity-cert, mountPath: /certs/identity, readOnly: true}
             - {name: svid, mountPath: /svid, readOnly: true}
@@ -164,12 +166,8 @@ spec:
           configMap: {name: spiffe-helper}
         - name: spiffe # сокет агента SPIRE, см. ../spire/csi-driver.yaml
           csi: {driver: csi.spiffe.io, readOnly: true}
-        - name: root-ca # три следующих создаёт ../pki/bootstrap.sh
+        - name: root-ca # создаёт ../pki/bootstrap.sh
           configMap: {name: root-ca}
-        - name: server-issuer
-          secret: {secretName: server-issuer, defaultMode: 0440}
-        - name: renewal-key
-          secret: {secretName: renewal-key, defaultMode: 0440}
         # Память, а не диск: ключи исчезают вместе с подом.
         - name: identity-cert
           emptyDir: {medium: Memory, sizeLimit: 1Mi}

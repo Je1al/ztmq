@@ -13,6 +13,10 @@
 // OPA по умолчанию рядом, на Unix-сокете. В Kubernetes identity-сервис живёт в своём поде, и
 // тогда OPA_URL задаёт её адрес, а OPA_SPIFFE_ID - имя, которое должно быть у неё в
 // удостоверении SPIFFE. Своё удостоверение сервис берёт из файлов spiffe-helper в /svid.
+//
+// Сертификаты устройств выпускает CA. Право на выпуск по умолчанию - ключ провижинера в
+// /run/renewal/key.json. С CA_AUTH=spiffe ключа нет, сервис подтверждает право своим
+// удостоверением SPIFFE (Kubernetes, решение 086).
 package main
 
 import (
@@ -34,6 +38,7 @@ import (
 	"time"
 
 	"github.com/Je1al/ztmq/identity-service/internal/ca"
+	"github.com/Je1al/ztmq/identity-service/internal/keypair"
 	"github.com/Je1al/ztmq/identity-service/internal/registry"
 	"github.com/Je1al/ztmq/identity-service/internal/service"
 	"github.com/Je1al/ztmq/identity-service/internal/spiffe"
@@ -106,7 +111,7 @@ func serve() error {
 		return fmt.Errorf("реестр нельзя сохранить: %w", err)
 	}
 
-	renewals, err := newSigner(lifetime)
+	renewals, err := newSigner(lifetime, log)
 	if err != nil {
 		return err
 	}
@@ -186,7 +191,9 @@ type signer struct {
 	roots *x509.CertPool
 }
 
-func newSigner(lifetime time.Duration) (signer, error) {
+// newSigner выбирает, чем подтверждать CA право на выпуск: ключом провижинера или
+// удостоверением SPIFFE (переменная CA_AUTH).
+func newSigner(lifetime time.Duration, log *slog.Logger) (signer, error) {
 	root, err := os.ReadFile(rootFile)
 	if err != nil {
 		return signer{}, err
@@ -195,12 +202,21 @@ func newSigner(lifetime time.Duration) (signer, error) {
 	if !roots.AppendCertsFromPEM(root) {
 		return signer{}, fmt.Errorf("в %s нет сертификата", rootFile)
 	}
-	key, err := os.ReadFile(renewalKeyFile)
-	if err != nil {
-		return signer{}, err
+	switch auth := os.Getenv("CA_AUTH"); auth {
+	case "spiffe":
+		svid := spiffe.InDir(svidDir)
+		client := ca.NewSPIFFE(caURL, keypair.New(svid.Cert, svid.Key, log), roots, lifetime, log)
+		return signer{ca: client, roots: roots}, nil
+	case "", "key":
+		key, err := os.ReadFile(renewalKeyFile)
+		if err != nil {
+			return signer{}, err
+		}
+		client, err := ca.New(caURL, key, roots, lifetime)
+		return signer{ca: client, roots: roots}, err
+	default:
+		return signer{}, fmt.Errorf("CA_AUTH: нужно spiffe или key, а не %q", auth)
 	}
-	client, err := ca.New(caURL, key, roots, lifetime)
-	return signer{ca: client, roots: roots}, err
 }
 
 // call обращается к работающему сервису. Ответ с ошибкой возвращает как ошибку.

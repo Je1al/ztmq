@@ -62,15 +62,17 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        # В git лежат правила CA, но не ключи: у каждого кластера они свои. Здесь к каждому
-        # провижинеру добавляется открытый ключ.
+        # В git лежат правила CA, но не ключи: у каждого кластера они свои. Здесь к провижинерам
+        # администратора (JWK) добавляется открытый ключ, а к провижинерам сервисов (X5C) корень
+        # SPIFFE: по нему CA проверяет удостоверения сервисов (решение 085).
         - name: add-keys
           image: &image smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
           command: [sh, -c]
           args:
             - >-
-              jq -e --slurpfile keys /secrets/keys.json
-              '.authority.provisioners[] |= (.name as $name | .key = ($keys[0][$name] // error("нет ключа " + $name)))'
+              jq -e --slurpfile keys /secrets/keys.json --rawfile spiffe /spiffe/root.crt
+              '.authority.provisioners[] |= (.name as $name | if .type == "X5C" then .roots = ($spiffe | @base64)
+              else .key = ($keys[0][$name] // error("нет ключа " + $name)) end)'
               /base/ca.json > /config/ca.json
           securityContext: &limits
             allowPrivilegeEscalation: false
@@ -81,6 +83,7 @@ spec:
             - {name: base, mountPath: /base}
             - {name: config, mountPath: /config}
             - {name: secrets, mountPath: /secrets}
+            - {name: spiffe-root, mountPath: /spiffe}
       containers:
         - name: step-ca
           image: *image
@@ -121,6 +124,9 @@ spec:
           secret:
             secretName: step-ca
             defaultMode: 0440
+        - name: spiffe-root # копия корня SPIFFE из spire-system, её тоже кладёт bootstrap.sh
+          configMap:
+            name: spiffe-root
         - name: config
           emptyDir: {sizeLimit: 1Mi}
         - name: home

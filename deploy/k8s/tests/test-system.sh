@@ -48,15 +48,17 @@ check "контроль: свой ключ брокер видит" inside mosqu
 check "чужие ключи, реестр, удостоверение SPIFFE и выпуск сертификатов брокеру не видны" \
   hidden broker-0 mosquitto /certs/identity /issuer /run/renewal /run/identity /var/lib/identity /var/lib/trust /svid /spiffe-workload-api
 secrets() { k -n ztmq get pod "$1" -o json | jq -r '[.spec.volumes[] | .secret.secretName // empty] | join(" ")'; }
-check "в поде брокера из секретов только ключ для его сертификата" answer server-issuer secrets broker-0
-check "ключ для обновления устройств не виден rotator identity-сервиса" \
-  hidden identity-0 rotator /run/renewal /run/identity /svid /spiffe-workload-api
+check "в поде брокера нет ни одного секрета: сертификат он получает по удостоверению SPIFFE" answer "" secrets broker-0
+check "в поде identity-сервиса тоже" answer "" secrets identity-0
+check "rotator identity-сервиса не видит реестр и сокет агента SPIRE" \
+  hidden identity-0 rotator /run/identity /var/lib/identity /spiffe-workload-api
 tmpfs() { k -n ztmq exec "$1" -c rotator -- grep -q "^tmpfs $2 " /proc/mounts; }
 memory() { k -n ztmq get pod "$1" -o json | jq -e '.spec.volumes[] | select(.name == "svid") | .emptyDir.medium == "Memory"'; }
 check "ключи серверов только в памяти" eval 'tmpfs broker-0 /certs/broker && tmpfs identity-0 /certs/identity'
 check "удостоверения SPIFFE тоже" eval 'memory broker-0 && memory identity-0'
-issued() { for pod in broker-0 identity-0; do k -n ztmq logs $pod -c rotator | grep -c "выпущен сертификат"; done | xargs; }
-check "сертификаты серверов выпущены по одному разу" answer "1 1" issued
+# Дальше сертификат меняется по сроку: он не длиннее удостоверения SPIFFE (решение 085).
+issued() { for pod in broker-0 identity-0; do k -n ztmq logs $pod -c rotator | grep -c "выпущен сертификат: .*(прежнего нет)"; done | xargs; }
+check "при запуске сертификаты серверов выпущены по одному разу" answer "1 1" issued
 
 echo "Сеть"
 out() { inside mosquitto sh -c "nc -w 2 $1 $2 < /dev/null > /dev/null 2>&1 && echo open || echo closed"; }
@@ -73,7 +75,8 @@ check "порт OPA не выходит на узел" answer ClusterIP k -n ztm
 
 echo "OPA по сети"
 # Самозванец в ztmq со своим удостоверением SPIFFE, но не identity-сервиса, пробует записать реестр.
-helper=$(k -n ztmq get configmap -o name | sed -n 's|^configmap/\(spiffe-helper-.*\)|\1|p')
+# Настройки spiffe-helper те же, что у брокера: после обновлений в кластере остаются и прежние копии.
+helper=$(k -n ztmq get pod broker-0 -o jsonpath='{.spec.volumes[?(@.name=="spiffe-helper")].configMap.name}')
 k -n ztmq create serviceaccount spiffe-check > /dev/null
 impostor() { # impostor <имя> [без метки сети]: что ответила OPA, 000 - соединения не было
   local out=

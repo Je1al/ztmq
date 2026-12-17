@@ -322,10 +322,12 @@ test-k8s: ## Проверить кластер: запреты, CA, удосто
 	@bash deploy/k8s/tests/test-cluster.sh
 	@bash deploy/k8s/tests/test-pki.sh
 	@bash deploy/k8s/tests/test-spire.sh
+	@bash deploy/k8s/tests/test-ca-spiffe.sh
 	@bash deploy/k8s/tests/test-system.sh
 
 # Кластер должен быть запущен как make k8s-up IMAGES=signed
 test-signed: ## Проверить подписи образов, удостоверения SPIFFE и работу по конфигурации из git
 	@bash deploy/k8s/tests/test-signed.sh
 	@bash deploy/k8s/tests/test-spire.sh
+	@bash deploy/k8s/tests/test-ca-spiffe.sh
 	@bash deploy/k8s/tests/test-gitops.sh

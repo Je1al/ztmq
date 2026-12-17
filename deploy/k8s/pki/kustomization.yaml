@@ -9,8 +9,11 @@ resources:
 configMapGenerator:
   - name: step-ca
     files: [ca.json]
-  - name: ca-templates # те же, что в Docker Compose
+  - name: ca-templates
     files:
+      # Для администратора те же, что в Docker Compose.
       - ../../pki/templates/device.tpl
       - ../../pki/templates/operator.tpl
-      - ../../pki/templates/service.tpl
+      # Сервисы кластера просят сертификаты по удостоверению SPIFFE, а не по ключу.
+      - templates/spiffe-service.tpl
+      - templates/spiffe-device.tpl

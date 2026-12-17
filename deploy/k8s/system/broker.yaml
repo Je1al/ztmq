@@ -94,25 +94,47 @@ spec:
       # по очереди: следующий ждёт, пока предыдущий пройдёт startupProbe. Брокер идёт последним
       # и начинает принимать устройства, когда готово всё, что принимает решения.
       initContainers:
-        - name: rotator
-          image: smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+        # Удостоверение SPIFFE пода в файлах. Идёт первым: по нему rotator получает сертификат
+        # брокера, а OPA принимает identity-сервис.
+        - name: spiffe-helper
+          image: ghcr.io/spiffe/spiffe-helper:0.12.4@sha256:8c63bb63f61c00ab79080fd7dea80cecb47558989c2b8d84f6a6d0dc7a1fba32
           restartPolicy: Always
-          command: [bash, /scripts/rotate.sh]
-          env:
-            - {name: ROTATE, value: broker}
+          args: [-config, /etc/spiffe-helper/spiffe-helper.conf]
           securityContext: &limits
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
           startupProbe:
+            httpGet: {path: /ready, port: 8090}
+            periodSeconds: 1
+            failureThreshold: 600 # SPIRE может ещё запускаться
+          livenessProbe:
+            httpGet: {path: /live, port: 8090}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - {name: spiffe-helper, mountPath: /etc/spiffe-helper}
+            - {name: spiffe, mountPath: /spiffe-workload-api, readOnly: true}
+            - {name: svid, mountPath: /svid}
+        - name: rotator
+          image: smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+          restartPolicy: Always
+          command: [bash, /scripts/rotate.sh]
+          env:
+            - {name: ROTATE, value: broker}
+          securityContext: *limits
+          startupProbe:
             exec:
               command: [test, -f, /certs/broker/tls.crt]
             periodSeconds: 1
             failureThreshold: 600 # CA может ещё запускаться
           livenessProbe:
-            # Обновление начинается после 66% срока. Если сертификат прожил 75%, два часа
-            # попыток уже не удались. Перезапуски контейнера видны администратору.
+            # Обновление начинается после 66% срока. Если сертификат прожил 75%, попытки не
+            # удаются уже несколько минут: срок не длиннее удостоверения SPIFFE, то есть часа.
+            # Перезапуски контейнера видны администратору.
             exec:
               command:
                 - sh
@@ -125,30 +147,10 @@ spec:
           volumeMounts:
             - {name: scripts, mountPath: /scripts}
             - {name: root-ca, mountPath: /certs/ca}
-            - {name: server-issuer, mountPath: /issuer}
+            - {name: svid, mountPath: /svid, readOnly: true}
             - {name: broker-cert, mountPath: /certs/broker}
             - {name: rotator-tmp, mountPath: /tmp}
             - {name: rotator-tmp, mountPath: /home/step}
-        # Удостоверение SPIFFE пода в файлах для OPA. Идёт раньше неё: без файлов OPA не запустится.
-        - name: spiffe-helper
-          image: ghcr.io/spiffe/spiffe-helper:0.12.4@sha256:8c63bb63f61c00ab79080fd7dea80cecb47558989c2b8d84f6a6d0dc7a1fba32
-          restartPolicy: Always
-          args: [-config, /etc/spiffe-helper/spiffe-helper.conf]
-          securityContext: *limits
-          startupProbe:
-            httpGet: {path: /ready, port: 8090}
-            periodSeconds: 1
-            failureThreshold: 120
-          livenessProbe:
-            httpGet: {path: /live, port: 8090}
-            periodSeconds: 10
-          resources:
-            requests: {cpu: 5m, memory: 8Mi}
-            limits: {memory: 32Mi}
-          volumeMounts:
-            - {name: spiffe-helper, mountPath: /etc/spiffe-helper}
-            - {name: spiffe, mountPath: /spiffe-workload-api, readOnly: true}
-            - {name: svid, mountPath: /svid}
         - name: opa
           image: openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3
           restartPolicy: Always
@@ -258,10 +260,8 @@ spec:
           configMap: {name: spiffe-helper}
         - name: spiffe # сокет агента SPIRE, см. ../spire/csi-driver.yaml
           csi: {driver: csi.spiffe.io, readOnly: true}
-        - name: root-ca # два следующих создаёт ../pki/bootstrap.sh
+        - name: root-ca # создаёт ../pki/bootstrap.sh
           configMap: {name: root-ca}
-        - name: server-issuer
-          secret: {secretName: server-issuer, defaultMode: 0440}
         # Память, а не диск: ключи исчезают вместе с подом.
         - name: broker-cert
           emptyDir: {medium: Memory, sizeLimit: 1Mi}

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Создаёт ключи CA. Работает в контейнере без сети, запускает его bootstrap.sh.
 #   make-keys.sh [ca] [spire]      что создать, по умолчанию всё
-#     ca      промежуточный CA для step-ca и ключи провижинеров
+#     ca      промежуточный CA для step-ca
 #     spire   цепочка для удостоверений сервисов SPIFFE, см. ../spire
 #
 # В /offline остаётся то, что в кластер не попадает: корневой ключ и ключи администратора.
@@ -26,7 +26,8 @@ objects='def object($kind; $namespace; $name; $data):
 # Удостоверения сервисов. Корень SPIFFE живёт одно мгновение: подписывает промежуточный CA для
 # SPIRE и исчезает вместе с контейнером. Ключа нет нигде, поэтому выпустить второй промежуточный
 # нельзя, а заменить цепочку можно только новым кластером. С корнем устройств она не связана:
-# устройства ей не доверяют, а сервисы не доверяют сертификатам устройств.
+# устройства ей не доверяют, а сервисы не доверяют сертификатам устройств. CA ей доверяет, но
+# только когда сервис просит сертификат для себя или для устройства (решения 085 и 086).
 # Промежуточный CA может подписать ещё один CA (его заводит сам SPIRE) и только имена
 # spiffe://ztmq/...: сертификат для чужого имени не пройдёт проверку, даже если SPIRE взломают.
 if [[ $want == *" spire "* ]]; then
@@ -89,20 +90,15 @@ if [[ $want == *" ca "* ]]; then
   quiet step certificate create "ZTMQ Kubernetes Intermediate CA" intermediate_ca.crt intermediate_ca_key \
     --profile intermediate-ca --kty EC --crv P-256 --not-after 8760h --password-file password \
     --ca /offline/root_ca.crt --ca-key /offline/root_ca_key --ca-password-file /offline/root-password
-  new_key services.json
-  new_key renewals.json
-
+  # Ключи провижинеров только у администратора. Сервисы кластера просят сертификаты по
+  # удостоверению SPIFFE, ключи им не нужны (решения 085 и 086).
   public() { step crypto jwk public < "$1"; }
-  jq -n --argjson services "$(public services.json)" --argjson renewals "$(public renewals.json)" \
-    --argjson devices "$(public /offline/devices.json)" --argjson operators "$(public /offline/operators.json)" \
-    '{$services, $devices, $operators, $renewals}' > keys.json
+  jq -n --argjson devices "$(public /offline/devices.json)" --argjson operators "$(public /offline/operators.json)" \
+    '{$devices, $operators}' > keys.json
 
   # Каждый секрет видит только то пространство имён, которому он нужен.
   jq -n --rawfile root /offline/root_ca.crt --rawfile crt intermediate_ca.crt --rawfile key intermediate_ca_key \
-    --rawfile password password --rawfile keys keys.json \
-    --rawfile services services.json --rawfile renewals renewals.json "$objects"'[
-    object("Secret"; "ztmq"; "server-issuer"; {"services.json": $services}),
-    object("Secret"; "ztmq"; "renewal-key"; {"key.json": $renewals}),
+    --rawfile password password --rawfile keys keys.json "$objects"'[
     object("ConfigMap"; "ztmq"; "root-ca"; {"root_ca.crt": $root}),
     object("ConfigMap"; "ztmq-devices"; "root-ca"; {"root_ca.crt": $root}),
     # Последним: по нему bootstrap.sh понимает, что всё создано.
