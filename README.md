@@ -79,6 +79,7 @@ flowchart LR
 - [x] GitOps: кластер сам берёт проверенную и подписанную конфигурацию
 - [x] Удостоверения SPIFFE у сервисов: паролей и ключей для выпуска сертификатов в кластере нет
 - [x] Сравнение с AWS IoT Core и Device Defender
+- [x] Обзор аналогов: Azure IoT Hub и Event Grid, EMQX, HiveMQ
 - [x] Ключ устройства в TPM (swtpm): украденный файл ключа бесполезен
 - [x] Аттестация TPM при первом выпуске и при каждом обновлении сертификата, в Compose и в Kubernetes
 
@@ -113,7 +114,8 @@ make emulator ID=device-tpm
 Как считается доверие: [docs/trust-model.md](docs/trust-model.md).
 Какие атаки система ловит, а какие нет: [docs/experiments/](docs/experiments/README.md).
 Сколько стоит проверка каждой операции: [docs/measurements/](docs/measurements/README.md).
-Чем ZTMQ отличается от AWS IoT Core и Device Defender: [docs/comparison-aws.md](docs/comparison-aws.md).
+Чем ZTMQ отличается от AWS IoT Core и Device Defender: [docs/comparison-aws.md](docs/comparison-aws.md),
+от Azure IoT, EMQX и HiveMQ: [docs/analogs.md](docs/analogs.md).
 
 ## Безопасность
 
