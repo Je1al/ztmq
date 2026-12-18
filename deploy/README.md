@@ -16,6 +16,7 @@ OPA, trust-сервис и identity-сервис. Кластер Kubernetes оп
 | `make test-policy` | Проверяет только политику OPA |
 | `make experiment` | Эксперимент с атаками, около 20 минут |
 | `make bench` | Измеряет цену проверки доступа, около 12 минут |
+| `make bench-tpm` | Измеряет, сколько стоит ключ в TPM, около полутора минут |
 | `make bench-k8s` | Сравнивает скорость в Docker Compose и Kubernetes, около 18 минут |
 | `make test-trust` | Проверяет trust-сервис и модель доверия |
 | `make test-identity` | Проверяет identity-сервис |
@@ -31,6 +32,7 @@ OPA, trust-сервис и identity-сервис. Кластер Kubernetes оп
 | `make trust-reset ID=device-001` | Забывает устройство, оно начинает как новое |
 | `make test-restarts` | Убивает и перезапускает все части, карантин и отзыв должны устоять |
 | `make emulator ID=device-002` | Запускает эмулятор устройства |
+| `make tpm-device ID=device-tpm` | Делает устройству TPM, проверяет аттестацию и выпускает сертификат на ключ из TPM |
 | `make watch` | Показывает телеметрию всех устройств от имени оператора |
 | `make command ID=device-002 CMD='{"led": "on"}'` | Отправляет команду устройству |
 | `make down` | Останавливает контейнеры, CA сохраняется |
@@ -84,8 +86,11 @@ flowchart TD
 | Том `server-issuer` | Пароль только для сертификатов серверов | да |
 | Том `renewal-key` | Ключ, которым identity-сервис просит CA обновить сертификат | да |
 | `deploy/certs/broker/`, `deploy/certs/identity/`, `deploy/certs/devices/<id>/`, `deploy/certs/operators/<имя>/` | `tls.crt` и закрытый ключ `tls.key` | ключ: да |
+| `deploy/certs/devices/<id>/tpm/` | Состояние TPM устройства. В `tls.key` рядом не ключ, а его копия, которую читает только этот TPM | да: это сам чип |
+| `deploy/secrets/tpm-vendor/` | CA «производителя» TPM: им подписаны сертификаты EK | да |
+| `deploy/certs/tpm-vendor/vendor.pem` | Открытые сертификаты «производителя» для identity-сервиса | нет |
 
-Папка `deploy/certs/` в Git не попадает.
+Папки `deploy/certs/` и `deploy/secrets/` в Git не попадают.
 
 ## Изменение шаблонов сертификатов
 

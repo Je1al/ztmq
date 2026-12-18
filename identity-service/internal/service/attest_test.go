@@ -167,7 +167,7 @@ func TestRenewalNeedsTPMProof(t *testing.T) {
 	if code, body := send(string(tpmFixture(t, "csr.pem")), spoiled); code != http.StatusForbidden || body != "tpm_attestation_invalid" {
 		t.Errorf("испорченная подпись справки: %d %s", code, body)
 	}
-	// Такие запросы составил не хозяин: у хозяина есть TPM. Отзывать его из-за них нельзя.
+	// Отказ значит «ключ не доказан», а не кража: отзывать устройство из-за таких запросов нельзя.
 	if !f.accepted(d) {
 		t.Fatal("устройство отозвано из-за запроса без TPM")
 	}

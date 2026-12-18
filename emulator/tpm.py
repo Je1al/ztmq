@@ -61,9 +61,15 @@ def create_key():
     with tempfile.TemporaryDirectory() as work:
         public, private, pem = (Path(work, name) for name in ("key.pub", "key.priv", "key.pem"))
         tool("tpm2_create", "-Q", "-C", SRK, "-G", "ecc256", "-a", ATTRIBUTES, "-u", public, "-r", private)
+        before = sessions()
         # -p записывает, что пароля у ключа нет. В tpm2-tools 5.7 флаг работает наоборот описанию:
         # без него OpenSSL спрашивал бы пароль, которого нет.
         tool("tpm2_encodeobject", "-C", SRK, "-u", public, "-r", private, "-o", pem, "-p")
+        # tpm2_encodeobject 5.7 оставляет в TPM свою сессию. Без менеджера ресурсов её никто не
+        # уберёт, а мест для сессий у TPM три: четвёртый ключ уже не создался бы, то есть
+        # устройство не смогло бы обновить сертификат примерно через двое суток (решение 094).
+        for handle in sessions() - before:
+            tool("tpm2_flushcontext", handle)
         return pem.read_bytes()
 
 
@@ -94,6 +100,11 @@ def key_parts(pem):
 def transients():
     """Адреса временных объектов, загруженных в TPM."""
     return {word for word in tool("tpm2_getcap", "handles-transient").decode().split() if word.startswith("0x")}
+
+
+def sessions():
+    """Адреса сессий, загруженных в TPM."""
+    return {word for word in tool("tpm2_getcap", "handles-loaded-session").decode().split() if word.startswith("0x")}
 
 
 def name_of(output):
@@ -182,6 +193,42 @@ def attest_prove(device_id, folder, blob):
     csr = create_request(device_id, folder / "tls.key")
     save(folder / "tls.csr", csr)
     return {"secret": secret, **certify(folder / "tls.key"), "csr": csr.decode()}
+
+
+def without_tpm():
+    """Окружение процесса, которому TPM устройства недоступен."""
+    return {name: value for name, value in os.environ.items()
+            if name not in ("OPENSSL_CONF", "TPM2OPENSSL_TCTI", "TPM2TOOLS_TCTI")}
+
+
+def start_other(state, port):
+    """TPM другого устройства той же модели, для проверок и демонстрации: такой же swtpm с ключом
+    хранилища по тому же адресу, но со своим секретом. Возвращает окружение, в котором OpenSSL и
+    tpm2-tools работают с ним. Остановить: stop_other(port)."""
+    state = Path(state)
+    state.mkdir()
+    # Сам swtpm запускаем без провайдера tpm2: иначе его OpenSSL подключился бы к нему же и завис.
+    subprocess.run(["swtpm_setup", "--tpm2", "--tpmstate", state], check=True, capture_output=True,
+                   env=without_tpm())
+    subprocess.run(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={state}", "--daemon",
+                    "--flags", "not-need-init,startup-clear",
+                    "--server", f"type=tcp,port={port},bindaddr=127.0.0.1",
+                    "--ctrl", f"type=tcp,port={port + 1},bindaddr=127.0.0.1"], check=True, env=without_tpm())
+    tcti = f"swtpm:host=127.0.0.1,port={port}"
+    env = {**without_tpm(), "OPENSSL_CONF": os.environ["OPENSSL_CONF"],
+           "TPM2OPENSSL_TCTI": tcti, "TPM2TOOLS_TCTI": tcti}
+    context = state / "srk.ctx"
+    subprocess.run(["tpm2_createprimary", "-Q", "-C", "o", "-G", "ecc256:aes128cfb", "-c", context,
+                    "-a", "restricted|decrypt|fixedtpm|fixedparent|sensitivedataorigin|userwithauth|noda"],
+                   check=True, capture_output=True, env=env)
+    subprocess.run(["tpm2_evictcontrol", "-Q", "-C", "o", "-c", context, SRK], check=True, capture_output=True, env=env)
+    # Иначе чужой ключ не загрузился бы просто от нехватки места в TPM, а показать нужно другое.
+    subprocess.run(["tpm2_flushcontext", "-t"], check=True, capture_output=True, env=env)
+    return env
+
+
+def stop_other(port):
+    subprocess.run(["swtpm_ioctl", "--tcp", f"127.0.0.1:{port + 1}", "-s"], capture_output=True)
 
 
 def main():

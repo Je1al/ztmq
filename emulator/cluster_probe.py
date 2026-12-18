@@ -25,7 +25,7 @@ from pathlib import Path
 
 from client import ConnectionFailed, Refused, tls_refusal
 from console import Operator
-from device import Device, Sensor, telemetry
+from device import Device, Sensor, release_tpm, telemetry
 from renewal import RenewalRefused, create_request, send_request
 from rotation import Credentials
 
@@ -40,6 +40,7 @@ def folder(client_id, kind="devices"):
 
 def join(client_id, own=None, **options):
     own = own or folder(client_id)
+    release_tpm()  # прежние попытки держат ключ в TPM, а мест в нём три
     client = Device(client_id, CA, own / "tls.crt", own / "tls.key", host=HOST, receive_commands=False, **options)
     client.connect()
     return client

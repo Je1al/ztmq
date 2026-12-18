@@ -5,7 +5,7 @@
 [данные](authz-before-registry-raw.json).
 Таблицы до появления trust-сервиса: [authz-before-trust.md](authz-before-trust.md),
 [данные](authz-before-trust-raw.json). Сравнение Docker Compose и Kubernetes: [k8s.md](k8s.md),
-[данные](k8s-raw.json).
+[данные](k8s-raw.json). Сколько стоит ключ в TPM: [tpm.md](tpm.md), [данные](tpm-raw.json).
 
 ## Что сравниваем
 

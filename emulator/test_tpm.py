@@ -4,27 +4,22 @@
 """
 
 import json
-import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+import tpm
 import unix_http
 from device import Device, release_tpm
 from renewal import RenewalRefused, create_request, renew, send_request
 from test_access import CA, CERTS, HOST
 from test_revocation import CONTROL_SOCKET
+from tpm import start_other, stop_other, without_tpm
 
 ID = "device-tpm"
 OWN = CERTS / "devices" / ID
 THIEF_PORT = 2421  # TPM вора в том же контейнере, на соседнем порту
-
-
-def without_tpm():
-    """Окружение процесса, которому TPM устройства недоступен."""
-    return {name: value for name, value in os.environ.items()
-            if name not in ("OPENSSL_CONF", "TPM2OPENSSL_TCTI", "TPM2TOOLS_TCTI")}
 
 
 class TpmTest(unittest.TestCase):
@@ -64,9 +59,21 @@ class TpmTest(unittest.TestCase):
             self.assertNotEqual(key, (OWN / "tls.key").read_text(), "ключ не сменился")
             self.join(target).send_telemetry({"temperature": 21.6, "key": "new"})
 
+    def test_keys_leave_nothing_in_tpm(self):
+        """Новые ключи и справки о них не оставляют в TPM ни сессий, ни объектов. Менеджера
+        ресурсов нет, а мест у TPM по три: иначе устройство перестало бы обновлять сертификат
+        через несколько обновлений (решение 094)."""
+        before = tpm.sessions(), tpm.transients()
+        with tempfile.TemporaryDirectory() as folder:
+            for number in range(5):
+                key = Path(folder) / f"{number}.key"
+                key.write_bytes(tpm.create_key())
+                tpm.certify(key)
+        self.assertEqual((tpm.sessions(), tpm.transients()), before)
+
     def test_renewal_without_tpm_proof_is_refused(self):
-        """Запрос на обновление без справки TPM о новом ключе отклоняется, но устройство не
-        отзывается: такой запрос составил не хозяин, у хозяина есть TPM (решение 092)."""
+        """Запрос на обновление без справки TPM о новом ключе отклоняется: ключ мог быть вне TPM.
+        Устройство при этом не отзывается, это не признак кражи (решение 092)."""
         with tempfile.TemporaryDirectory() as folder:
             request = create_request(ID, Path(folder) / "tls.key")
             with self.assertRaises(RenewalRefused) as refused:
@@ -80,12 +87,8 @@ class TpmTest(unittest.TestCase):
             thief = Path(folder)
             for name in ("tls.crt", "tls.key"):
                 (thief / name).write_bytes((OWN / name).read_bytes())
-            tcti = f"swtpm:host=127.0.0.1,port={THIEF_PORT}"
-            env = {**without_tpm(), "OPENSSL_CONF": os.environ["OPENSSL_CONF"],
-                   "TPM2OPENSSL_TCTI": tcti, "TPM2TOOLS_TCTI": tcti}
-            start_tpm(thief / "tpm", env)
-            self.addCleanup(subprocess.run, ["swtpm_ioctl", "--tcp", f"127.0.0.1:{THIEF_PORT + 1}", "-s"],
-                            capture_output=True)
+            env = start_other(thief / "tpm", THIEF_PORT)
+            self.addCleanup(stop_other, THIEF_PORT)
             stolen = subprocess.run(
                 ["python", "-c", "import sys; from device import Device; "
                  f"Device('{ID}', '{CA}', sys.argv[1], sys.argv[2], host='{HOST}').connect()",
@@ -94,27 +97,3 @@ class TpmTest(unittest.TestCase):
             )
         self.assertNotEqual(stolen.returncode, 0, "вор подключился с украденным файлом ключа")
         self.assertIn("SSLError", stolen.stderr)  # ключ не загрузился ещё до подключения
-
-
-def start_tpm(state, env):
-    """TPM вора: такой же swtpm с ключом хранилища по тому же адресу, но со своим секретом."""
-    state.mkdir()
-    # Сам swtpm запускаем без провайдера tpm2: иначе его OpenSSL подключился бы к нему же и завис.
-    subprocess.run(["swtpm_setup", "--tpm2", "--tpmstate", state], check=True, capture_output=True,
-                   env=without_tpm())
-    subprocess.run(["swtpm", "socket", "--tpm2", "--tpmstate", f"dir={state}", "--daemon",
-                    "--flags", "not-need-init,startup-clear",
-                    "--server", f"type=tcp,port={THIEF_PORT},bindaddr=127.0.0.1",
-                    "--ctrl", f"type=tcp,port={THIEF_PORT + 1},bindaddr=127.0.0.1"], check=True, env=without_tpm())
-    context = state / "srk.ctx"
-    subprocess.run(["tpm2_createprimary", "-Q", "-C", "o", "-G", "ecc256:aes128cfb", "-c", context,
-                    "-a", "restricted|decrypt|fixedtpm|fixedparent|sensitivedataorigin|userwithauth|noda"],
-                   check=True, capture_output=True, env=env)
-    subprocess.run(["tpm2_evictcontrol", "-Q", "-C", "o", "-c", context, "0x81000001"],
-                   check=True, capture_output=True, env=env)
-    # Иначе ключ не загрузился бы просто от нехватки места в TPM, а проверяем мы другое.
-    subprocess.run(["tpm2_flushcontext", "-t"], check=True, capture_output=True, env=env)
-
-
-if __name__ == "__main__":
-    unittest.main(verbosity=2)

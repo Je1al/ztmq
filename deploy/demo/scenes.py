@@ -101,4 +101,23 @@ SCENES = {
         ("run", "request_cert broker-0 identity"),
         ("pause", 2),
     ]),
+    "9-tpm": ("Ключ в TPM: украденный файл бесполезен", [
+        # Сертификат на тот же ключ из TPM: прежний мог истечь. Устройство начинает с полным доверием.
+        quiet("make tpm-device ID=device-tpm > /dev/null 2>&1; make trust-reset ID=device-tpm > /dev/null"),
+        ("say", "9. Ключ device-tpm создал его TPM, наружу ключ не выходит.\n"
+                "Identity-сервис проверил это аттестацией, реестр помнит"),
+        ("run", "make registry | grep -E 'КЛИЕНТ|device-tpm'"),
+        ("say", "В файле ключа не сам ключ, а его копия, которую читает только этот TPM"),
+        ("run", "head -2 deploy/certs/devices/device-tpm/tls.key | cut -c1-64"),
+        ("say", "Устройство работает: подпись при подключении делает TPM"),
+        ("run", "demo connect devices/device-tpm"),
+        ("say", "Вор скопировал сертификат и файл ключа. TPM у него той же модели, но свой"),
+        ("run", "demo thief device-tpm"),
+        ("say", "Вредоносная программа на самом устройстве может пользоваться его TPM.\n"
+                "Вынести ключ она не может и просит сертификат на обычный ключ"),
+        ("run", "demo malware device-tpm"),
+        ("say", "Это не кража: устройство не отозвано и работает дальше"),
+        ("run", "demo connect devices/device-tpm"),
+        ("pause", 2),
+    ]),
 }

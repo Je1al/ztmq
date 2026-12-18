@@ -52,7 +52,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -337,9 +337,21 @@ k8s-down: ## Остановить кластер, данные сохраняю�
 k8s-delete: ## Удалить кластер вместе со всеми данными
 	k3d cluster delete ztmq
 
-# Сцены 1-5 идут в Docker Compose (make up), 6-8 в кластере (make k8s-up IMAGES=signed).
+# Сколько стоит ключ в TPM (решение 094). Сертификат device-tpm выпускается заново: прежний мог
+# истечь. Прежние сертификаты обоих устройств снимаются: замер обновляет их по три раза, а
+# одновременно у устройства действуют не больше пяти. Доверие после замера сбрасывается: частые
+# подключения его снижают.
+bench-tpm: up ## Измерить, сколько стоит ключ в TPM, около 2 минут
+	@$(MAKE) --no-print-directory tpm-device ID=device-tpm > /dev/null
+	@cat deploy/certs/devices/device-001/tls.crt deploy/certs/devices/device-tpm/tls.crt | $(ENROLL) --restore > /dev/null
+	@$(TRUST) reset device-001 device-tpm > /dev/null
+	$(COMPOSE) run --rm -T -e TPM_STATE=/certs/devices/device-tpm/tpm emulator tpm_bench.py > docs/measurements/tpm-raw.json
+	@$(TRUST) reset device-001 device-tpm > /dev/null
+	@python3 emulator/tpm_bench.py report < docs/measurements/tpm-raw.json
+
+# Сцены 1-5 и 9 идут в Docker Compose (make up), 6-8 в кластере (make k8s-up IMAGES=signed).
 # Нужен agg: brew install agg. Записи в deploy/demo/out, они в git не попадают.
-SCENES ?= 1-mtls 2-topics 3-trust 4-revoke 5-theft
+SCENES ?= 1-mtls 2-topics 3-trust 4-revoke 5-theft 9-tpm
 demo: ## Записать сцены демонстрации: make demo [SCENES="6-signed 7-gitops 8-spiffe"]
 	@$(COMPOSE) build -q emulator
 	@mkdir -p deploy/demo/out
