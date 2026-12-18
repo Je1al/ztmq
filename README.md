@@ -116,6 +116,7 @@ make emulator ID=device-tpm
 Сколько стоит проверка каждой операции: [docs/measurements/](docs/measurements/README.md).
 Чем ZTMQ отличается от AWS IoT Core и Device Defender: [docs/comparison-aws.md](docs/comparison-aws.md),
 от Azure IoT, EMQX и HiveMQ: [docs/analogs.md](docs/analogs.md).
+Научные источники к главе 1 работы: [docs/literature.md](docs/literature.md).
 
 ## Безопасность
 
