@@ -5,6 +5,7 @@
   cluster_probe.py telemetry ID allowed    телеметрия принимается (или refused - отклоняется)
   cluster_probe.py scan ID                 устройство ищет чужие топики
   cluster_probe.py renew ID                обновить сертификат и проверить новый
+  cluster_probe.py unproven ID             запрос на обновление без справки TPM: печатает отказ
   cluster_probe.py steal ID                вор и хозяин обновляют один и тот же сертификат
   cluster_probe.py open ID                 держать одно соединение и печатать каждую смену ответа
   cluster_probe.py outage ID SECONDS       непрерывно работать, измерить перерыв и потери
@@ -25,7 +26,7 @@ from pathlib import Path
 from client import ConnectionFailed, Refused, tls_refusal
 from console import Operator
 from device import Device, Sensor, telemetry
-from renewal import RenewalRefused
+from renewal import RenewalRefused, create_request, send_request
 from rotation import Credentials
 
 CERTS = Path("/certs")
@@ -121,6 +122,20 @@ def renew(client_id):
     return 0 if changed and result == "allowed" else 1
 
 
+def unproven(client_id):
+    """Запрос на обновление в PEM, без справки TPM о новом ключе (решение 092)."""
+    own = folder(client_id)
+    with tempfile.TemporaryDirectory() as work:
+        request = create_request(client_id, Path(work) / "tls.key")
+        try:
+            send_request(request, CA, own / "tls.crt", own / "tls.key")
+            print("сертификат выдан")
+            return 1
+        except RenewalRefused as error:
+            print(error.reason)
+            return 0
+
+
 def steal(client_id):
     thief, owner = (Credentials(client_id, CA, copy(client_id, name)) for name in ("thief", "owner"))
     thief.renew()
@@ -202,5 +217,6 @@ def outage(client_id, seconds):
 
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)  # обрывы и отказы здесь ожидаемы
-    commands = {"strangers": strangers, "telemetry": show, "scan": scan, "renew": renew, "steal": steal, "open": keep_open, "outage": outage}
+    commands = {"strangers": strangers, "telemetry": show, "scan": scan, "renew": renew, "unproven": unproven,
+                "steal": steal, "open": keep_open, "outage": outage}
     sys.exit(commands[sys.argv[1]](*sys.argv[2:]))

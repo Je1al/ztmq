@@ -159,6 +159,7 @@ spec:
             - {name: root-ca, mountPath: /certs/ca}
             - {name: identity-cert, mountPath: /certs/identity, readOnly: true}
             - {name: svid, mountPath: /svid, readOnly: true}
+            - {name: tpm-vendor, mountPath: /certs/tpm-vendor, readOnly: true}
       volumes:
         - name: scripts
           configMap: {name: rotator}
@@ -168,6 +169,11 @@ spec:
           csi: {driver: csi.spiffe.io, readOnly: true}
         - name: root-ca # создаёт ../pki/bootstrap.sh
           configMap: {name: root-ca}
+        # Сертификаты производителей TPM для аттестации (решения 090 и 093). Создаёт
+        # ../tpm-device.sh вместе с первым устройством с TPM. Без них сервис работает, только
+        # аттестация не пройдёт; файл он читает при каждой аттестации.
+        - name: tpm-vendor
+          configMap: {name: tpm-vendor, optional: true}
         # Память, а не диск: ключи исчезают вместе с подом.
         - name: identity-cert
           emptyDir: {medium: Memory, sizeLimit: 1Mi}

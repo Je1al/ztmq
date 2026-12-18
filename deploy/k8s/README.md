@@ -33,8 +33,8 @@ make k8s-up
 make emulator IN=k8s ID=device-002
 ```
 
-Так же `watch`, `command`, `trust`, `trust-reset`, `registry`, `revoke` и `reissue`. Без `IN=k8s`
-они относятся к Docker Compose.
+Так же `tpm-device`, `watch`, `command`, `trust`, `trust-reset`, `registry`, `revoke` и `reissue`.
+Без `IN=k8s` они относятся к Docker Compose.
 
 Кластер занимает около 700 МБ памяти, из них SPIRE около 110 МБ, поэтому, когда он не нужен, его лучше останавливать.
 Посмотреть, что происходит внутри, удобно через `k9s`.
@@ -240,6 +240,26 @@ flowchart LR
 bash deploy/k8s/pki/issue-cert.sh device device-001
 ```
 
+### Устройство с ключом в TPM
+
+```bash
+make tpm-device IN=k8s ID=device-tpm-1
+```
+
+Команда делает устройству TPM (swtpm, как в Docker Compose), проводит аттестацию через
+identity-сервис в кластере, и CA выпускает сертификат по запросу, подписанному ключом из TPM.
+Закрытого ключа нет ни в одном файле. Делает это [tpm-device.sh](tpm-device.sh), подробно в
+решениях 089–093 [журнала](../../docs/decisions.md).
+
+Сертификаты «производителя» TPM identity-сервис берёт из ConfigMap `tpm-vendor`, её создаёт та же
+команда. В ней только открытые сертификаты: так система узнаёт, каким производителям чипов она
+доверяет. Ключ «производителя» лежит в `deploy/secrets/tpm-vendor` и в кластер не попадает.
+
+`make emulator IN=k8s ID=device-tpm-1` сам запускает TPM устройства. Обычный `issue-cert.sh`
+для такого устройства откажет: ключ создаёт только его TPM.
+
+### Замена промежуточного ключа
+
 Заменить промежуточный ключ, например если кластер взломали. Нужен корневой ключ:
 
 ```bash
@@ -343,7 +363,7 @@ flowchart LR
 | [test-pki.sh](tests/test-pki.sh) | где лежат ключи CA, кто может к нему обратиться, что он отклоняет | `make test-k8s` |
 | [test-spire.sh](tests/test-spire.sh) | кто получает удостоверения SPIFFE и на чём держится доверие к ним | оба |
 | [test-ca-spiffe.sh](tests/test-ca-spiffe.sh) | какие сертификаты CA выдаёт по удостоверению, каждому только свои | оба |
-| [test-system.sh](tests/test-system.sh) | устройства снаружи, отзыв, кража ключа, аварии подов | `make test-k8s` |
+| [test-system.sh](tests/test-system.sh) | устройства снаружи, отзыв, кража ключа, ключ в TPM, аварии подов | `make test-k8s` |
 | [test-signed.sh](tests/test-signed.sh) | кластер запускает только подписанные образы | `make test-signed` |
 | [test-gitops.sh](tests/test-gitops.sh) | ручные изменения откатываются, в обход git ничего не создать | `make test-signed` |
 

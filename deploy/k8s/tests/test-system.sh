@@ -8,6 +8,9 @@ source lib.sh
 certs=../../certs/k8s/devices
 enrolled="sys-good sys-scan sys-revoked sys-stolen sys-renew sys-outage"
 stranger=sys-unknown # сертификат от нашего CA, но в реестр не внесён
+# Ключ в TPM (решение 093). Папку с TPM не удаляем: реестр привязал имя к этому TPM, и с другим
+# TPM повторная проверка в том же кластере не прошла бы, как и у настоящего устройства.
+in_tpm=sys-tpm
 tmp=$(mktemp -d)
 cleanup() {
   docker rm -f ztmq-sys-open ztmq-sys-outage >/dev/null 2>&1
@@ -19,6 +22,7 @@ trap 'k -n ztmq-pki scale statefulset step-ca --replicas=1 > /dev/null 2>&1; cle
 cleanup
 
 probe() { bash ../emulator.sh cluster_probe.py "$@"; }
+tpm_probe() { TPM_STATE=/certs/devices/$in_tpm/tpm probe "$@"; }
 inside() { k -n ztmq exec broker-0 -c "$1" -- "${@:2}"; } # inside <контейнер> <команда>...
 trust() { inside trust /trust-service "$@"; }
 identity() { k -n ztmq exec -i identity-0 -c identity -- /identity-service "$@"; }
@@ -27,8 +31,9 @@ ready() { k -n ztmq wait --for=condition=Ready pod/broker-0 pod/identity-0 --tim
 
 for id in $enrolled $stranger; do bash ../pki/issue-cert.sh --force device "$id" > /dev/null || exit 1; done
 for id in $enrolled; do cat "$certs/$id/tls.crt"; done | identity enroll --restore > /dev/null || exit 1
+bash ../tpm-device.sh --restore $in_tpm > "$tmp/tpm-device.log" 2>&1 || { cat "$tmp/tpm-device.log"; exit 1; }
 # shellcheck disable=SC2086 # имена разделены пробелами
-trust reset $enrolled > /dev/null
+trust reset $enrolled $in_tpm > /dev/null
 
 echo "Поды системы"
 containers() { k -n ztmq get pod "$1" -o json | jq "[.status.containerStatuses[], .status.initContainerStatuses[] | select(.ready)] | length"; }
@@ -104,6 +109,15 @@ check "в реестре настоящий адрес вора, а не узл�
   'identity status | grep "^sys-stolen .*кража ключа.* с адреса $address\..* с адреса $address\."'
 check "разведчик отправлен в карантин" probe scan sys-scan
 check "и больше ничего не может" probe telemetry sys-scan refused
+
+echo "Устройство с ключом в TPM"
+grep "^Identity-сервис получил" "$tmp/tpm-device.log" | sed 's/^/        /'
+in_registry() { identity status | awk -v id="$1" '$1 == id {print $(NF-1)}'; }
+check "аттестация пройдена, реестр знает, что ключ в TPM" answer да in_registry $in_tpm
+check "устройство с ключом в TPM работает" tpm_probe telemetry $in_tpm allowed
+check "обновляет сертификат со справкой TPM о новом ключе" tpm_probe renew $in_tpm
+check "запрос без справки TPM отклонён" answer tpm_attestation_required tpm_probe unproven $in_tpm
+check "и устройство после этого не отозвано" tpm_probe telemetry $in_tpm allowed
 
 echo "Аварии"
 # Датчик работает всё это время. Пауза между его подключениями не меньше 5 секунд.

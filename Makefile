@@ -52,7 +52,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator tpm-device watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -79,18 +79,24 @@ certs: ca ## Выпустить недостающие сертификаты н
 	@cat $(DEVICES:%=deploy/certs/devices/%/tls.crt) $(OPERATORS:%=deploy/certs/operators/%/tls.crt) | $(ENROLL)
 
 # У устройства с TPM он запускается вместе с эмулятором (решение 089).
-TPM_ENV = $(if $(wildcard deploy/certs/devices/$(ID)/tpm/tpm2-00.permall),-e TPM_STATE=/certs/devices/$(ID)/tpm)
+TPM_STATE = $(if $(wildcard $(CERTS)/devices/$(ID)/tpm/tpm2-00.permall),/certs/devices/$(ID)/tpm)
 emulator: ## Запустить эмулятор: make emulator ID=device-002 [COUNT=3], остановка Ctrl+C
-	$(if $(filter compose,$(IN)),$(COMPOSE) run --rm --build $(TPM_ENV) emulator,$(CLIENT)) device.py --host mosquitto --certs /certs --id $(ID) $(if $(COUNT),--count $(COUNT))
+	$(if $(filter compose,$(IN)),$(COMPOSE) run --rm --build $(if $(TPM_STATE),-e TPM_STATE=$(TPM_STATE)) emulator,TPM_STATE=$(TPM_STATE) $(CLIENT)) device.py --host mosquitto --certs /certs --id $(ID) $(if $(COUNT),--count $(COUNT))
 
 # Ключ такого устройства создаёт его TPM, а сертификат CA выпускает по запросу, подписанному этим
 # ключом. Сначала identity-сервис проверяет аттестацию: TPM настоящий, и ключ в нём (решение 090).
 # Шаги идут по очереди через файлы в папке attest устройства: один TPM нельзя открыть в двух
 # контейнерах сразу. Задача одноразовая, поэтому файлы можно не убирать. Повторный запуск
 # выпускает новый сертификат для того же ключа.
+# В кластере то же делает deploy/k8s/tpm-device.sh (решение 093).
 TPM_DEVICE = $(COMPOSE) run --rm -T -e TPM_STATE=/certs/devices/$(ID)/tpm emulator
 ATTEST = deploy/certs/devices/$(ID)/attest
-tpm-device: ca ## Устройство с TPM: make tpm-device ID=device-tpm-1
+tpm-device: tpm-device-$(IN) ## Устройство с TPM: make tpm-device ID=device-tpm-1 [IN=k8s]
+
+tpm-device-k8s:
+	bash deploy/k8s/tpm-device.sh $(ID)
+
+tpm-device-compose: ca
 	@mkdir -p deploy/secrets/tpm-vendor deploy/certs/devices/$(ID)/tpm deploy/certs/tpm-vendor $(ATTEST)
 	@chmod 700 deploy/secrets/tpm-vendor
 	$(COMPOSE) build -q emulator
