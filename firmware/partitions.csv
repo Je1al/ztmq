@@ -1,0 +1,5 @@
+# Разметка флеша. NVS больше обычного: в нём две пары ключ и сертификат, новый ключ и корень CA.
+# Name,   Type, SubType, Offset,  Size
+nvs,      data, nvs,     0x9000,  0x10000
+phy_init, data, phy,     0x19000, 0x1000
+factory,  app,  factory, 0x20000, 0x180000

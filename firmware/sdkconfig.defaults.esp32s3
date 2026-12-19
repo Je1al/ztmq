@@ -1,0 +1,2 @@
+# ESP32-S3-DevKitC-1: не меньше 8 МБ флеша (у N16R8 их 16, хватает и 8).
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y

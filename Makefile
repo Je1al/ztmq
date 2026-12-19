@@ -1,5 +1,6 @@
 # Основные команды проекта. Список: make help
-COMPOSE := docker compose -f deploy/compose.yaml
+# LAN=1 открывает брокер и identity-сервис в локальную сеть для плат ESP32 (решение 096).
+COMPOSE := docker compose -f deploy/compose.yaml $(if $(filter 1,$(LAN)),-f deploy/lan.yaml)
 COMPOSE_BENCH := $(COMPOSE) -f deploy/bench/compose.yaml
 # Контекст указан явно: команды не должны случайно попасть в другой кластер.
 K8S := kubectl --context k3d-ztmq
@@ -52,7 +53,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator esp32 test-esp32 tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -112,6 +113,24 @@ tpm-device-compose: ca
 	@echo "Аттестация пройдена: ключ $(ID) в TPM от известного производителя"
 	$(COMPOSE) run --rm issuer --csr device $(ID)
 	@$(ENROLL) < deploy/certs/devices/$(ID)/tls.crt
+
+# Плата ESP32 (решение 096). Прошивка уже на плате (firmware/README.md), плата подключена кабелем,
+# брокер открыт в локальную сеть: make up LAN=1. Ключ создаёт сама плата, сюда приходит только
+# запрос на сертификат. RESTORE=1 возвращает отозванное устройство.
+# Уже запущенные сервисы не пересоздаются: иначе пропали бы открытые в сеть порты.
+ESP32_PYTHON = $(firstword $(wildcard $(HOME)/.platformio/penv/bin/python) python3)
+LAN_COMPOSE := docker compose -f deploy/compose.yaml -f deploy/lan.yaml
+esp32: ca ## Настроить плату ESP32: make esp32 ID=esp32-001 PORT=/dev/cu.usbserial-...
+	$(NEED_ID)
+	@[ -n "$(PORT)" ] || { echo "Укажи порт платы: make esp32 ID=$(ID) PORT=/dev/cu.usbserial-... (ls /dev/cu.*)" >&2; exit 2; }
+	@$(LAN_COMPOSE) up -d --no-recreate --wait identity
+	@$(ESP32_PYTHON) firmware/provision.py --port $(PORT) --id $(ID) $(if $(HOST),--host $(HOST)) $(if $(NTP),--ntp $(NTP)) $(if $(filter 1,$(REISSUE)),--reissue) \
+	  --sign "$(LAN_COMPOSE) run --rm -T issuer --csr device {id}" \
+	  --enroll "$(LAN_COMPOSE) exec -T identity /identity-service enroll$(if $(filter 1,$(RESTORE)), --restore)"
+
+test-esp32: ca ## Проверить провижининг ESP32 на подставной плате, без железа
+	@$(COMPOSE) up -d --no-recreate --wait identity
+	@$(ESP32_PYTHON) firmware/test_provision.py
 
 watch: ## Показывать телеметрию всех устройств от имени оператора
 	$(CLIENT) console.py --host mosquitto --certs /certs --id operator-1 watch

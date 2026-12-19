@@ -35,9 +35,27 @@ jobs:
         with:
           persist-credentials: false
       - run: make test
+      # Провижининг ESP32 на подставной плате: настоящий CA и реестр, без железа (решение 096).
+      - name: Провижининг ESP32
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-serial
+          make test-esp32
       - name: Логи при ошибке
         if: failure()
         run: docker compose -f deploy/compose.yaml logs --no-color
+
+  # Прошивка ESP32 собирается для обеих плат. Работу на плате проверяет только сама плата.
+  firmware:
+    name: Прошивка ESP32
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # esptool внутри PlatformIO собирает загрузчик и требует intelhex, а сам его не ставит.
+      - run: pipx install platformio==6.2.0 && pipx inject platformio intelhex
+      - run: pio run -d firmware -e esp32-s3 -e esp32-c3
 
   # Образы для Intel и ARM. Отправляются в реестр без подписи: в кластере, где проверяются
   # подписи, такие не запустятся. Из pull request и других веток ничего не публикуется.

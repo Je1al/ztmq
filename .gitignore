@@ -78,3 +78,12 @@ coverage.out
 
 # Записи демонстрации: make demo, большие файлы
 /deploy/demo/out/
+
+# Сборка прошивки ESP32: настройки ESP-IDF под каждую плату и скачанные компоненты.
+# dependencies.lock не храним: ESP-IDF пишет в него плату последней сборки, и файл менялся бы
+# от каждой сборки другой платы. Версия компонента закреплена в src/idf_component.yml.
+/firmware/sdkconfig.*
+!/firmware/sdkconfig.defaults
+!/firmware/sdkconfig.defaults.esp32*
+/firmware/managed_components/
+/firmware/dependencies.lock
