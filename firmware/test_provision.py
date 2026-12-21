@@ -56,8 +56,16 @@ class FakeBoard(threading.Thread):
         key = self.folder / "pending.key"
         if command == "setup":
             device_id, host, ntp, ssid, *password = args.split()
+            if self.installed and self.config["id"] != device_id:
+                self.say("ZTMQ ERROR у платы уже есть сертификат на другое имя: сначала forget")
+                return
             self.config = {"id": device_id, "host": host, "ssid": base64.b64decode(ssid).decode()}
             self.say("ZTMQ OK setup")
+        elif command == "forget":
+            self.config, self.installed, self.buffers = None, None, {"cert": "", "ca": ""}
+            key.unlink(missing_ok=True)
+            self.say("ZTMQ OK forget")
+            self.say("ZTMQ READY -")
         elif command == "csr":
             if not key.exists():
                 key.write_bytes(openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout"))
@@ -92,20 +100,40 @@ class FakeBoard(threading.Thread):
             self.say("ZTMQ ERROR неизвестная команда")
 
 
+def provision(port, device_id, *extra):
+    return subprocess.run(
+        [sys.executable, "firmware/provision.py", "--port", port, "--id", device_id,
+         "--host", "192.0.2.10", "--ssid", "lab", "--password", "secret", "--no-reset",
+         "--skip-network-check", "--timeout", "10",
+         "--sign", f"{COMPOSE} run --rm -T issuer --csr device {{id}}",
+         "--enroll", f"{COMPOSE} exec -T identity /identity-service enroll --restore", *extra],
+        cwd=ROOT, capture_output=True, text=True, timeout=180)
+
+
+def fake_board():
+    master, slave = os.openpty()
+    tty.setraw(slave)  # без эха: иначе подставная плата читала бы собственные ответы
+    board = FakeBoard(master, tempfile.mkdtemp())
+    board.start()
+    return board, os.ttyname(slave)
+
+
 class ProvisionTest(unittest.TestCase):
+    def test_board_from_another_device_needs_forget(self):
+        """Плата, которая была другим устройством, без FORGET=1 не перенастраивается (решение 097)."""
+        board, port = fake_board()
+        self.assertEqual(provision(port, ID).returncode, 0)
+        refused = provision(port, ID + "-2")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("FORGET=1", refused.stdout + refused.stderr)
+        self.assertEqual(board.config["id"], ID)
+        result = provision(port, ID + "-2", "--forget")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(board.config["id"], ID + "-2")
+
     def test_board_gets_certificate_and_keeps_key(self):
-        board_dir = tempfile.mkdtemp()
-        master, slave = os.openpty()
-        tty.setraw(slave)  # без эха: иначе подставная плата читала бы собственные ответы
-        board = FakeBoard(master, board_dir)
-        board.start()
-        result = subprocess.run(
-            [sys.executable, "firmware/provision.py", "--port", os.ttyname(slave), "--id", ID,
-             "--host", "192.0.2.10", "--ssid", "lab", "--password", "secret", "--no-reset",
-             "--skip-network-check", "--timeout", "10",
-             "--sign", f"{COMPOSE} run --rm -T issuer --csr device {{id}}",
-             "--enroll", f"{COMPOSE} exec -T identity /identity-service enroll --restore"],
-            cwd=ROOT, capture_output=True, text=True, timeout=180)
+        board, port = fake_board()
+        result = provision(port, ID)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("подключилась к брокеру", result.stdout)
 

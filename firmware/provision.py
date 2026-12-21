@@ -129,7 +129,19 @@ def provision(args):
         board.command("status", ("STATUS",))  # плата уже работала, сброс не дошёл
     print(f"Плата на связи: {args.port}")
 
-    _, answer = board.command(f"setup {args.id} {host} {args.ntp} {b64(ssid)} {b64(password)}".rstrip())
+    if args.forget:
+        # Стирает с платы всё: ключ, сертификат, настройки. Нужно, когда плата раньше была
+        # другим устройством, например двойником в опыте с кражей ключа (решение 097).
+        board.command("forget")
+        board.wait(("READY",), 15)
+        print("Плата очищена: прежние ключ, сертификат и настройки стёрты")
+
+    try:
+        _, answer = board.command(f"setup {args.id} {host} {args.ntp} {b64(ssid)} {b64(password)}".rstrip())
+    except Refused as error:
+        if "другое имя" in str(error):
+            raise SystemExit(f"У платы сертификат на другое имя. Стереть его и настроить заново: FORGET=1")
+        raise
     if answer.endswith("restart"):
         board.wait(("READY",), 15)
     print(f"Настройки сохранены: {args.id}, брокер {host}, Wi-Fi «{ssid}». Если адрес не тот: HOST=...")
@@ -234,6 +246,7 @@ def main():
     parser.add_argument("--no-reset", action="store_true", help="не перезапускать плату в начале")
     parser.add_argument("--no-wait", action="store_true", help="не ждать подключения к брокеру")
     parser.add_argument("--reissue", action="store_true", help="выпустить новый сертификат, даже если он есть")
+    parser.add_argument("--forget", action="store_true", help="сначала стереть с платы всё, что на ней было")
     parser.add_argument("--skip-network-check", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("-v", "--verbose", action="store_true", help="показывать журнал платы")
     try:

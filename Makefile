@@ -116,7 +116,8 @@ tpm-device-compose: ca
 
 # Плата ESP32 (решение 096). Прошивка уже на плате (firmware/README.md), плата подключена кабелем,
 # брокер открыт в локальную сеть: make up LAN=1. Ключ создаёт сама плата, сюда приходит только
-# запрос на сертификат. RESTORE=1 возвращает отозванное устройство.
+# запрос на сертификат. RESTORE=1 возвращает отозванное устройство, REISSUE=1 выпускает новый
+# сертификат, FORGET=1 сначала стирает с платы всё, что на ней было.
 # Уже запущенные сервисы не пересоздаются: иначе пропали бы открытые в сеть порты.
 ESP32_PYTHON = $(firstword $(wildcard $(HOME)/.platformio/penv/bin/python) python3)
 LAN_COMPOSE := docker compose -f deploy/compose.yaml -f deploy/lan.yaml
@@ -124,7 +125,7 @@ esp32: ca ## Настроить плату ESP32: make esp32 ID=esp32-001 PORT=/
 	$(NEED_ID)
 	@[ -n "$(PORT)" ] || { echo "Укажи порт платы: make esp32 ID=$(ID) PORT=/dev/cu.usbserial-... (ls /dev/cu.*)" >&2; exit 2; }
 	@$(LAN_COMPOSE) up -d --no-recreate --wait identity
-	@$(ESP32_PYTHON) firmware/provision.py --port $(PORT) --id $(ID) $(if $(HOST),--host $(HOST)) $(if $(NTP),--ntp $(NTP)) $(if $(filter 1,$(REISSUE)),--reissue) \
+	@$(ESP32_PYTHON) firmware/provision.py --port $(PORT) --id $(ID) $(if $(HOST),--host $(HOST)) $(if $(NTP),--ntp $(NTP)) $(if $(filter 1,$(REISSUE)),--reissue) $(if $(filter 1,$(FORGET)),--forget) \
 	  --sign "$(LAN_COMPOSE) run --rm -T issuer --csr device {id}" \
 	  --enroll "$(LAN_COMPOSE) exec -T identity /identity-service enroll$(if $(filter 1,$(RESTORE)), --restore)"
 
