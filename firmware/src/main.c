@@ -22,10 +22,13 @@ void app_main(void)
     ESP_ERROR_CHECK(settings_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     board_init();
-    console_start();  // провижининг доступен всегда, даже у настроенной платы
 
+    // Wi-Fi запускает кто-то один: у настроенной платы эта функция, у пустой консоль по команде
+    // setup. Поэтому настройки читаем до консоли: она работает параллельно и может их изменить.
     ztmq_config_t config;
-    if (!settings_load_config(&config)) {
+    bool configured = settings_load_config(&config);
+    console_start();  // провижининг доступен всегда, даже у настроенной платы
+    if (!configured) {
         ESP_LOGW(TAG, "плата не настроена: make esp32 ID=<имя> PORT=<порт> на компьютере с системой");
         return;
     }

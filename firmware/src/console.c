@@ -97,8 +97,9 @@ static void cmd_setup(char *args)
         reply("ERROR", "не удалось сохранить настройки");
         return;
     }
-    if (net_started()) {
-        // Wi-Fi уже запущен с прежними настройками: проще начать заново.
+    if (configured || net_started()) {
+        // С прежними настройками Wi-Fi уже запущен или как раз запускается в app_main. Второй
+        // запуск уронил бы плату, поэтому начинаем заново.
         reply("OK", "setup restart");
         restart_soon();
     }
