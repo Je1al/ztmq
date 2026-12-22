@@ -211,6 +211,9 @@ test-outages: ## Проверить ротацию при авариях сер�
 
 # Нужны сертификаты из make test: сначала хотя бы раз запусти его.
 test-restarts: ## Проверить перезапуски и аварии всех частей
+	@# Прошлый запуск оставил одно устройство отозванным, вернуть его может только новый сертификат.
+	@$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-test-certs.sh $(firstword $(DEVICES))
+	@$(ENROLL) --restore < deploy/certs/test/enroll.pem
 	@bash deploy/test-restarts.sh
 
 test: test-policy test-trust test-identity up test-faults ## Запустить всё и проверить: политика, сервисы, сбои, PKI, доступ, отзыв

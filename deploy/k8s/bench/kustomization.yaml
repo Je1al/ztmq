@@ -111,7 +111,7 @@ patches:
                 command:
                   - sh
                   - -c
-                  - sed '/^plugin/d; s/^listener 8883/listener 8884/' /etc/ztmq/mosquitto.conf > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
+                  - (sed '/^plugin/d; s/^listener 8883/listener 8884/' /etc/ztmq/mosquitto.conf; printf '%s true\n' use_identity_as_username use_username_as_clientid) > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
                 securityContext: *limits
                 volumeMounts:
                   - {name: config, mountPath: /etc/ztmq}

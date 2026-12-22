@@ -14,7 +14,7 @@ import socket
 import time
 import unittest
 
-from client import Refused
+from client import ConnectionDenied, ConnectionFailed, Refused
 from console import Operator
 from device import Sensor
 from fake_opa import ALLOW, DROP, HANG, FakeOpa, http
@@ -138,6 +138,71 @@ class OpaFaultTest(unittest.TestCase):
         self.assertEqual(list(sensor.waiting), [], "датчик не успел дослать показания")
         self.assertEqual(set(range(taken)) - set(received), set(),
                          f"брокер подтвердил публикацию, а подписчик её не получил; пришло {received}")
+
+
+class ConnectionFaultTest(unittest.TestCase):
+    """Подключение без решения OPA (решение 099). Не подключается никто, но устройство должно
+    узнать, что дело не в его сертификате: иначе из-за сбоя оно решит, что ключ украли."""
+
+    def setUp(self):
+        self.opa = FakeOpa(SOCKET)
+        self.addCleanup(lambda: self.opa and self.opa.stop())
+        time.sleep(PAUSE + 0.2)
+
+    def connect(self):
+        client = device(OWN, receive_commands=False)
+        self.addCleanup(client.close)
+        client.connect()
+        return client
+
+    def assert_unavailable(self):
+        with self.assertRaisesRegex(ConnectionFailed, "Server unavailable") as failed:
+            self.connect()
+        self.assertNotIsInstance(failed.exception, ConnectionDenied)
+
+    def test_bad_answers_connect_nobody(self):
+        for name, answer in BAD_ANSWERS.items():
+            with self.subTest(name):
+                self.opa.answer = answer
+                if name == "явный отказ":
+                    with self.assertRaisesRegex(ConnectionDenied, "Not authorized"):
+                        self.connect()
+                else:
+                    self.assert_unavailable()
+        self.opa.answer = ALLOW
+        self.connect().send_telemetry({"x": 1})
+
+    def test_question_describes_client(self):
+        questions = []
+        self.opa.answer = lambda request: (questions.append(request), ALLOW)[1]
+        self.connect()
+        question = questions[0]
+        self.assertGreater(question["client"].pop("cert_not_after"), time.time())
+        self.assertRegex(question["client"].pop("cert_serial"), "^[0-9a-f]{8,}$")
+        self.assertEqual(question, {"action": "connect", "client": {"id": ID, "role": "device"}})
+
+    def test_connected_client_survives_failed_attempts(self):
+        """OPA не работает, и кто-то стучится с тем же именем. Прежнее соединение остаётся."""
+        owner = self.connect()
+        lost = []
+        owner._client.on_disconnect = lambda *event: lost.append(event)
+        self.opa.stop()
+        self.opa = None
+        for _ in range(5):
+            self.assert_unavailable()
+        self.opa = FakeOpa(SOCKET)
+        owner.send_telemetry({"x": 1})
+        self.assertEqual(lost, [])
+
+    def test_hung_opa_does_not_block_connections(self):
+        self.opa.answer = HANG
+        before, started = self.opa.requests, time.monotonic()
+        for _ in range(10):
+            self.assert_unavailable()
+        # Предохранитель пускает к OPA не чаще раза в секунду, а без него вопросов было бы десять.
+        # Граница зависит от времени: на загруженном компьютере сами подключения идут дольше.
+        elapsed = time.monotonic() - started
+        self.assertLessEqual(self.opa.requests - before, elapsed / PAUSE + 1)
 
 
 class TrustFaultTest(unittest.TestCase):

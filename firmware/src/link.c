@@ -125,7 +125,7 @@ static void connect_client(void)
             .verification = {.certificate = own.ca, .common_name = BROKER_NAME},
         },
         .credentials = {
-            // Брокер всё равно берёт имя из сертификата (use_identity_as_username).
+            // Имя брокеру всё равно сообщает плагин, а он берёт его из сертификата.
             .client_id = config.id,
             .authentication = {.certificate = own.cert, .key = own.key},
         },

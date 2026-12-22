@@ -96,6 +96,43 @@ test_operator_limits if {
 	}
 }
 
+# --- Подключение ---
+
+connection(id, role) := object.remove(request_as(id, role, "connect", ""), ["topic"])
+
+test_registered_clients_connect if {
+	decide(connection("device-001", "device")) == allowed
+	decide(connection("operator-1", "operator")) == allowed
+}
+
+# Главное, ради чего подключение проверяется: у отозванного и заменённого ключа его нет.
+test_connection_needs_valid_registered_certificate if {
+	req := connection("device-001", "device")
+	revoked := {"clients": {"device-001": {"revoked": true, "certificates": {"aa01": now + 3600}}}}
+	decide_in(req, trusted, revoked) == denied("certificate_revoked")
+	replaced := {"clients": {"device-001": {"revoked": false, "certificates": {"aa01": now, "bb02": now + 3600}}}}
+	decide_in(req, trusted, replaced) == denied("certificate_not_registered")
+	decide_in(req, trusted, {"clients": {}}) == denied("certificate_not_registered")
+	decide_in(req, trusted, {}) == denied("registry_unknown")
+	expired := json.patch(req, [{"op": "replace", "path": "/client/cert_not_after", "value": now}])
+	decide(expired) == denied("certificate_expired")
+}
+
+# Карантин подключиться не мешает, но ни одной операции не разрешает.
+test_connection_does_not_depend_on_trust if {
+	every trust in [{"updated_at": now, "scores": {"device-001": 0}}, {"updated_at": 0, "scores": {}}, {}] {
+		decide_with(connection("device-001", "device"), trust) == allowed
+	}
+	quarantined := {"updated_at": now, "scores": {"device-001": 0}}
+	decide_with(request("publish", "devices/device-001/telemetry"), quarantined) == denied("low_trust")
+}
+
+test_unknown_role_cannot_connect if {
+	every role in ["", "admin", "Operator", null, ["operator"]] {
+		decide(connection("device-001", role)) == denied("connection_not_permitted")
+	}
+}
+
 # --- Роль ---
 
 # Права даёт роль из сертификата, а не имя, похожее на оператора.

@@ -16,6 +16,11 @@ class ConnectionFailed(Exception):
     """Не удалось подключиться к брокеру."""
 
 
+class ConnectionDenied(ConnectionFailed):
+    """Брокер ответил, что с этим сертификатом доступа нет: он отозван или его нет в реестре.
+    В отличие от обрыва связи, повторять попытку с тем же сертификатом бесполезно."""
+
+
 class Refused(Exception):
     """Брокер отклонил операцию."""
 
@@ -59,6 +64,7 @@ class Client:
         self._answered = threading.Event()  # брокер ответил: принял или отказал
         self._ready = threading.Event()  # постоянные подписки подтверждены
         self._error = None
+        self._denied = False
         self._socket_error = None
         self._publish_results = {}
         self._subscribe_results = queue.Queue()
@@ -82,6 +88,7 @@ class Client:
         self._answered.clear()
         self._ready.clear()
         self._error = self._socket_error = None
+        self._denied = False
         try:
             self._client.connect(self.host, self.port, keepalive=30)
         except OSError as error:  # сюда входят и ошибки TLS
@@ -97,7 +104,7 @@ class Client:
         if self._error:
             error = self._error
             self.close()
-            raise ConnectionFailed(error)
+            raise (ConnectionDenied if self._denied else ConnectionFailed)(error)
 
     def publish(self, topic, payload, timeout=10, **options):
         """Публикует JSON с QoS 1 и ждёт ответа брокера. При отказе бросает Refused."""
@@ -125,8 +132,10 @@ class Client:
 
     def _on_connect(self, client, userdata, flags, reason, properties):
         if reason.is_failure:
+            self._denied = reason == "Not authorized"
             self._error = f"брокер отказал: {reason}"
         else:
+            self._error = None
             log.info("%s подключён к %s:%s", self.client_id, self.host, self.port)
             # Подписываемся здесь, чтобы подписки вернулись и после переподключения.
             if self.subscriptions:
@@ -151,7 +160,7 @@ class Client:
         if not self._answered.is_set():
             self._error = f"брокер закрыл соединение: {self._socket_error or reason}"
             self._answered.set()
-        elif reason.is_failure:
+        elif reason.is_failure and not self._error:  # после отказа терять было нечего
             log.warning("соединение потеряно: %s", reason)
 
     def _on_log(self, client, userdata, level, message):

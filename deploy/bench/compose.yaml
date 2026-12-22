@@ -1,5 +1,7 @@
 # Брокеры для замеров: make bench. Тот же образ и тот же mosquitto.conf, что у основного
-# брокера, отличается только проверка доступа к топикам. Пути считаются от папки deploy/.
+# брокера, отличается только проверка доступа к топикам. Имя по сертификату обычно назначает
+# плагин, а здесь его нет, и это снова делает сам Mosquitto (решение 099).
+# Пути считаются от папки deploy/.
 services:
   # Предельная нагрузка для trust-сервиса выглядит как флуд, и все устройства попали бы
   # в карантин. Поэтому на время замера он работает как обычно, принимает и оценивает все
@@ -19,7 +21,7 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - sed '/^plugin/d' /etc/ztmq/mosquitto.conf > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
+      - (sed '/^plugin/d' /etc/ztmq/mosquitto.conf; printf '%s true\n' use_identity_as_username use_username_as_clientid) > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
 
   bench-acl:
     extends: *broker
@@ -31,7 +33,7 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - sed '/^plugin/d' /etc/ztmq/mosquitto.conf > /tmp/mosquitto.conf && echo 'acl_file /etc/ztmq/static.acl' >> /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
+      - (sed '/^plugin/d' /etc/ztmq/mosquitto.conf; printf '%s true\n' use_identity_as_username use_username_as_clientid) > /tmp/mosquitto.conf && echo 'acl_file /etc/ztmq/static.acl' >> /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
 
 volumes:
   bench-trust-state: # доверие устройств из замера, настоящее не затрагивается

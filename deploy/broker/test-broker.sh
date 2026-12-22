@@ -75,6 +75,25 @@ else
   fail "имя берётся из сертификата, а не из слов клиента"
 fi
 
+# Когда у брокера меняется сертификат, он получает HUP и заново спрашивает плагин обо всех, кто
+# уже подключён (решение 099). Ошибка здесь обрывала бы связь всем устройствам при каждой ротации.
+mark
+client mosquitto_sub -h mosquitto -p 8883 -V 5 -t "devices/$device/commands" -W 6 "${ca[@]}" "${own[@]}" >/dev/null &
+listener=$!
+if log_has "as $device ("; then
+  compose kill -s HUP mosquitto
+  wait $listener
+  sleep 1
+  out=$(new_log | grep "$device")
+  if [ "$(grep -c "connected from .* as $device (" <<<"$out")" = 1 ] && ! grep -q "not authorised" <<<"$out"; then
+    ok "обновление сертификата брокера не рвёт открытые соединения"
+  else
+    fail "обновление сертификата брокера не рвёт открытые соединения"
+  fi
+else
+  fail "устройство не подключилось, HUP не проверен"
+fi
+
 echo "Брокер: отказы"
 rejected "без сертификата" "peer did not return a certificate" publish "${ca[@]}"
 rejected "с сертификатом сервера вместо клиентского" "certificate verify failed" publish "${ca[@]}" "${server[@]}"

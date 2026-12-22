@@ -234,7 +234,7 @@ services:
   access-check:
     extends: emulator
     profiles: [tools]
-    command: ["-m", "unittest", "-v", "test_expiry", "test_levels", "test_access", "test_topics"]
+    command: ["-m", "unittest", "-v", "test_expiry", "test_levels", "test_access", "test_names", "test_topics"]
     volumes:
       - opa-socket:/run/opa
 

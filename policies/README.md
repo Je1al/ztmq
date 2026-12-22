@@ -21,8 +21,12 @@
 
 Всё остальное запрещено. `receive` значит, что брокер собирается доставить сообщение клиенту.
 
-Ещё одно действие, `renew`, разрешено только роли `device`: об обновлении сертификата
-спрашивает [identity-сервис](../identity-service/README.md). Топика в таком запросе нет.
+Ещё два действия не связаны с топиками, и топика в запросе нет:
+
+- `connect`, подключение к брокеру. Разрешено обеим ролям при любом доверии, если сертификат
+  действует и есть в реестре. Прав само подключение не даёт (решение 099).
+- `renew`, обновление сертификата. Разрешено только роли `device`, спрашивает
+  [identity-сервис](../identity-service/README.md).
 
 Права устройства зависят ещё и от доверия, которое записывает
 [trust-сервис](../trust-service/README.md):
@@ -31,8 +35,8 @@
 |---|---|
 | 80–100 | Всё |
 | 50–79, неизвестно или запись старше 5 секунд | Всё, кроме `receive`: команды не доставляются |
-| 0–49 | Ничего |
-| OPA только что запустилась, данных ещё нет | Ничего |
+| 0–49 | Ничего, только подключиться |
+| OPA только что запустилась, данных ещё нет | Ничего, только подключиться |
 
 ## Запрос и ответ
 
@@ -52,8 +56,9 @@
 ```
 
 Причины отказа: `invalid_client_id`, `certificate_expired`, `registry_unknown`,
-`certificate_revoked`, `certificate_not_registered`, `topic_not_permitted`,
-`renewal_not_permitted`, `trust_unknown`, `low_trust`.
+`certificate_revoked`, `certificate_not_registered`, `connection_not_permitted`,
+`topic_not_permitted`, `tpm_attestation_required`, `renewal_not_permitted`, `trust_unknown`,
+`low_trust`.
 
 ## Файлы
 

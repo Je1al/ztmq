@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 bad=device-scan     # попадёт в карантин
 # Эти двое всё время непрерывно пробуют публиковать:
 guarded=device-flood   # в карантине
-revoked=device-revoked # сертификат отозван
+revoked=device-recalled # сертификат отзовём, пока оно на связи
 good=device-steady  # ведёт себя нормально
 failed=0
 
@@ -32,8 +32,10 @@ both() { # both <когда>: карантин действует, а испра
   # Каждая проверка это новое подключение, а частые подключения подозрительны.
   trust reset $good >/dev/null 2>&1
 }
-guard_start() { # guard_start <устройство>
-  compose run -d --no-deps --name "ztmq-guard-$1" trust-check probe.py guard "$1" >/dev/null
+guard_start() { # guard_start <устройство> [later]: возвращается, когда устройство подключилось
+  compose run -d --no-deps --name "ztmq-guard-$1" trust-check probe.py guard "$@" >/dev/null
+  for _ in $(seq 50); do docker logs "ztmq-guard-$1" 2>&1 | grep -q "guard started" && return; sleep 0.2; done
+  docker logs "ztmq-guard-$1"; return 1
 }
 guard_result() { # guard_result <устройство>
   local code
@@ -55,10 +57,11 @@ trust reset $bad $good $guarded >/dev/null
 check "устройство отправлено в карантин" probe scan $bad
 before=$(probe score $bad)
 check "второе устройство отправлено в карантин" probe scan $guarded
-check "третье устройство отозвано" identity revoke $revoked "проверка перезапусков"
 trap 'docker rm -f ztmq-guard-$guarded ztmq-guard-$revoked >/dev/null 2>&1' EXIT
-guard_start $guarded
-guard_start $revoked
+check "устройство в карантине подключилось" guard_start $guarded
+# Отозванное подключиться не сможет, поэтому сначала подключаем, потом отзываем.
+check "третье устройство подключилось" guard_start $revoked later
+check "третье устройство отозвано" identity revoke $revoked "проверка перезапусков"
 
 # Первая запись о карантине уже на диске: ждать следующей не нужно.
 compose kill -s KILL trust
@@ -72,7 +75,7 @@ ready opa
 both "OPA перезапущена"
 
 compose kill -s KILL opa
-check "OPA убита: доступ закрыт всем" probe telemetry $good refused
+check "OPA убита: доступ закрыт всем" probe telemetry $good unavailable
 ready opa
 both "OPA вернулась"
 

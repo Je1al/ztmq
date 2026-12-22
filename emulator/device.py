@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 import tpm
-from client import Client, ConnectionFailed, Refused
+from client import Client, ConnectionDenied, ConnectionFailed, Refused
 from rotation import Credentials, Rotation
 
 log = logging.getLogger("device")
@@ -123,6 +123,11 @@ class Sensor:
             with own.lock:
                 device = Device(own.device_id, own.ca_file, own.cert, own.key, *self._address, receive_commands=False)
             device.connect()
+        except ConnectionDenied as error:
+            # Связь есть, но сертификат брокер не принял. Возможно, его уже обновил вор.
+            log.warning("%s", error)
+            self.rotation.report(accepted=False)
+            return False
         except ConnectionFailed as error:
             log.warning("нет связи: %s", error)
             return False

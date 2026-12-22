@@ -10,7 +10,7 @@ import time
 import unittest
 
 import unix_http
-from client import Refused
+from client import ConnectionDenied, Refused
 from console import Operator
 from test_access import CA, CERTS, HOST, device
 from test_trust import QUARANTINE, forget, trust
@@ -54,6 +54,15 @@ class RevocationTest(unittest.TestCase):
         # Доверия хватает, значит, отказала именно проверка сертификата.
         self.assertGreaterEqual(trust(client.client_id)["score"], QUARANTINE, "отказ мог быть из-за карантина")
 
+    def assert_not_connected(self, client_id, folder=None):
+        """Брокер не принимает подключение, хотя срок и подпись сертификата в порядке."""
+        client = device(CERTS / "test" / (folder or client_id), client_id=client_id, receive_commands=False)
+        with self.assertRaisesRegex(ConnectionDenied, "Not authorized"):
+            try:
+                client.connect()
+            finally:
+                client.close()
+
     def test_revocation_stops_open_connection(self):
         """Соединение открыто, срок не истёк, а после отзыва не проходит ни одно сообщение."""
         client = self.join("device-revoked")
@@ -70,8 +79,7 @@ class RevocationTest(unittest.TestCase):
             client.subscribe(client.commands_topic)
         self.assertEqual(connections, [], "соединение не должно было прерваться")
 
-        # Подключиться заново можно: срок и подпись в порядке. Но прав это не даёт.
-        self.assert_refused(self.join("device-revoked"))
+        self.assert_not_connected("device-revoked")
 
     def test_revoked_operator_loses_everything(self):
         """Украденный ключ оператора самый опасный: он открывает команды всем устройствам."""
@@ -96,7 +104,7 @@ class RevocationTest(unittest.TestCase):
 
     def test_unregistered_certificate_is_useless(self):
         """Подписан нашим CA, но выпущен в обход реестра, например с украденным паролем."""
-        self.assert_refused(self.join("device-unregistered"))
+        self.assert_not_connected("device-unregistered")
 
     def test_return_needs_new_certificate_and_operator(self):
         self.join("device-returned").send_telemetry({"x": 1})
@@ -104,13 +112,33 @@ class RevocationTest(unittest.TestCase):
 
         # Обычный выпуск, как при make up, отозванного не возвращает.
         self.assertIn("отозван", enroll("device-returned-new"))
-        self.assert_refused(self.join("device-returned", "device-returned-new"))
+        self.assert_not_connected("device-returned", "device-returned-new")
         # Старый сертификат не вернуть даже явной командой.
         self.assertIn("до отзыва", enroll("device-returned", restore=True))
 
         self.assertIsNone(enroll("device-returned-new", restore=True))
         self.join("device-returned", "device-returned-new").send_telemetry({"x": 1})
-        self.assert_refused(self.join("device-returned"))
+        self.assert_not_connected("device-returned")
+
+    def test_revoked_key_cannot_push_out_owner(self):
+        """Вор украл ключ, устройство отозвали и выдали ему новый. Имя в обоих сертификатах одно,
+        а второе подключение с тем же именем вытесняет первое. Поэтому отказать вору надо раньше,
+        чем он подключится (решение 099): иначе он обрывал бы хозяину связь и портил доверие."""
+        name = "device-pushed"
+        forget(name)
+        self.assertEqual(revoke(name), 204)
+        self.assertIsNone(enroll("device-pushed-new", restore=True))
+        owner = self.join(name, "device-pushed-new")
+        lost = []
+        owner._client.on_disconnect = lambda *event: lost.append(event)
+        owner.send_telemetry({"x": 1})
+        before = trust(name)["score"]
+
+        for _ in range(6):  # больше, чем модель доверия прощает перехватов
+            self.assert_not_connected(name)
+        owner.send_telemetry({"x": 2})
+        self.assertEqual(lost, [], "вор с отозванным ключом вытеснил хозяина")
+        self.assertGreaterEqual(trust(name)["score"], before, "вор испортил доверие к хозяину")
 
     def test_both_certificates_work_during_replacement(self):
         """После замены устройство успевает переключиться: прежний сертификат ещё принимается."""

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 import unix_http
-from client import Refused
+from client import ConnectionDenied, Refused
 from device import Device
 from renewal import RenewalRefused, renew
 from test_access import CA, CERTS, HOST
@@ -79,7 +79,8 @@ class TheftTest(unittest.TestCase):
         # Соединение вора открыто, сертификат свежий, но прав больше нет.
         self.assert_no_access(connection)
         connection.close()
-        self.assert_no_access(self.join(name, owner))
+        with self.assertRaises(ConnectionDenied):
+            self.join(name, owner)
         self.assertRegex(revocation(name), r"^кража ключа: .* уже обновили с другим ключом .* с адреса ")
 
         # Администратор выдал устройству новый ключ. Вору со старыми ключами это не поможет,

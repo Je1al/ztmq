@@ -58,7 +58,7 @@ docker compose -f deploy/compose.yaml run --rm mqtt-client \
   -t devices/device-001/telemetry -m '{"temp": 21.5}'
 ```
 
-Имя пользователя и client ID брокер берёт из сертификата. Доступ к топикам решает OPA,
+Имя пользователя и client ID берутся из сертификата. Кого подключить и что ему можно, решает OPA,
 её спрашивает [плагин](../broker-plugin/README.md). Лог подключений:
 
 ```bash

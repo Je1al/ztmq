@@ -1,10 +1,10 @@
 # Политика доступа клиентов к топикам MQTT.
 #
-# На каждую операцию плагин брокера присылает запрос:
+# На каждое подключение и на каждую операцию плагин брокера присылает запрос:
 #
 #   {
-#     "action": "publish" | "subscribe" | "unsubscribe" | "receive" | "renew",
-#     "topic": "devices/device-001/telemetry",   нет у "renew"
+#     "action": "connect" | "publish" | "subscribe" | "unsubscribe" | "receive" | "renew",
+#     "topic": "devices/device-001/telemetry",   нет у "connect" и "renew"
 #     "client": {
 #       "id": "device-001",            CN проверенного сертификата
 #       "role": "device",              OU сертификата: device или operator
@@ -98,6 +98,14 @@ registry_known if is_object(data.identity.clients)
 
 operation_permitted if topic_permitted
 
+# Подключиться может любой клиент с известной ролью. Прав само подключение не даёт: их проверяет
+# каждая следующая операция. Проверка нужна, чтобы отозванный ключ не мог вытеснить хозяина,
+# у которого уже новый (решение 099).
+operation_permitted if {
+	input.action == "connect"
+	permissions[input.client.role]
+}
+
 # Сертификат сами обновляют только устройства. Оператору новый выдаёт администратор:
 # его ключ самый опасный, а поведение не оценивается, и кражу никто бы не заметил.
 operation_permitted if {
@@ -157,6 +165,10 @@ actions_by_level := {
 # Поведение операторов не оценивается.
 trust_sufficient if input.client.role == "operator"
 
+# Подключиться можно при любом доверии. Иначе устройство в карантине после обрыва связи не
+# смогло бы вернуться и показать, что ведёт себя хорошо: доверие растёт только у тех, кто работает.
+trust_sufficient if input.action == "connect"
+
 trust_sufficient if {
 	input.client.role == "device"
 	input.action in actions_by_level[trust_level]
@@ -208,6 +220,9 @@ reason := "allowed" if {
 	not tpm_satisfied
 } else := "renewal_not_permitted" if {
 	input.action == "renew"
+	not operation_permitted
+} else := "connection_not_permitted" if {
+	input.action == "connect"
 	not operation_permitted
 } else := "topic_not_permitted" if {
 	not operation_permitted

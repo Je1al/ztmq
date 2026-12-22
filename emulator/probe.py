@@ -1,9 +1,12 @@
 """Одиночные проверки для deploy/test-restarts.sh: между ними скрипт перезапускает сервисы.
 
   probe.py scan ID                 устройство ищет чужие топики и попадает в карантин
-  probe.py telemetry ID allowed    телеметрия принимается (или refused - отклоняется)
+  probe.py telemetry ID allowed    телеметрия принимается
+                       refused     брокер отказал: при подключении или при публикации
+                       unavailable брокер никого не подключает, потому что не отвечает OPA
   probe.py score ID                вывести доверие
   probe.py guard ID                непрерывно публиковать до остановки и считать, что прошло
+  probe.py guard ID later          то же, но доступ отберут уже после запуска: считать с первого отказа
 """
 
 import signal
@@ -11,7 +14,7 @@ import sys
 import threading
 import time
 
-from client import ConnectionFailed, Refused
+from client import ConnectionDenied, ConnectionFailed, Refused
 from test_access import CERTS, device
 from test_trust import QUARANTINE, trust
 
@@ -55,8 +58,10 @@ def telemetry(client_id, expected):
                 result = "refused"
             finally:
                 client.close()
+        except ConnectionDenied:
+            result = "refused"
         except (ConnectionFailed, TimeoutError) as error:
-            result = str(error)
+            result = "unavailable" if "Server unavailable" in str(error) else str(error)
         if result == expected:
             return 0
         # Частые подключения сами по себе подозрительны, поэтому не торопимся.
@@ -71,8 +76,9 @@ def score(client_id):
     return 0
 
 
-def guard(client_id):
-    """Устройство в карантине всё время пробует публиковать. Не должно пройти ни одно сообщение."""
+def guard(client_id, since="start"):
+    """Устройство без прав всё время пробует публиковать. Не должно пройти ни одно сообщение.
+    Отозванное подключиться не может, поэтому оно подключается заранее: since равен "later"."""
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     client = connect(client_id)
@@ -81,7 +87,8 @@ def guard(client_id):
     # Ответы считаем здесь: при обрыве связи paho досылает сообщение сама, уже после того,
     # как send_telemetry перестала ждать.
     def on_publish(_client, _userdata, _mid, reason, _properties):
-        results["refused" if reason.is_failure else "allowed"] += 1
+        if since == "start" or reason.is_failure or results["refused"]:
+            results["refused" if reason.is_failure else "allowed"] += 1
 
     client._client.on_publish = on_publish
     print("guard started", flush=True)

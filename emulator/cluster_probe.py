@@ -23,7 +23,7 @@ import threading
 import time
 from pathlib import Path
 
-from client import ConnectionFailed, Refused, tls_refusal
+from client import ConnectionDenied, ConnectionFailed, Refused, tls_refusal
 from console import Operator
 from device import Device, Sensor, release_tpm, telemetry
 from renewal import RenewalRefused, create_request, send_request
@@ -85,6 +85,8 @@ def show(client_id, expected):
             client = join(client_id)
             result = answer(client)
             client.close()
+        except ConnectionDenied:
+            result = "refused"
         except (ConnectionFailed, TimeoutError) as error:
             result = str(error)
         if result == expected:

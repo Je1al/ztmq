@@ -35,7 +35,7 @@ class RawClient:
         # CONNECT: MQTT 5, clean start, keepalive 60 с, без свойств
         self._send(0x10, b"\x00\x04MQTT\x05\x02\x00\x3c\x00" + len(name).to_bytes(2, "big") + name)
         # Ответ CONNACK приходит вместе с билетом, по которому сессию можно возобновить.
-        self.connected = self.socket.recv(1000)[3:4] == b"\x00"
+        self.answer = self.socket.recv(1000)[3]  # 0 - подключение принято
 
     def _send(self, kind, body):
         self.socket.sendall(bytes([kind, len(body)]) + body)
@@ -63,6 +63,7 @@ class CertificateExpiryTest(TopicTest):
 
         # Запоминаем TLS-сессию, пока сертификат действует.
         raw = RawClient()
+        self.assertEqual(raw.answer, 0)
         self.assertIn(raw.publish(), (0, 0x10))  # 0x10: принято, но подписчиков нет
         tls_session = raw.socket.session
         raw.close()
@@ -97,12 +98,12 @@ class CertificateExpiryTest(TopicTest):
         with self.assertRaises(ConnectionFailed):
             device(EXPIRING, client_id=EXPIRING_ID).connect()
 
-        # Обход: возобновить прежнюю TLS-сессию. Сертификат при этом не проверяется,
-        # и Mosquitto пускает клиента. Но политика видит срок, и прав у него нет.
+        # Обход: возобновить прежнюю TLS-сессию. Срок сертификата при этом никто не проверяет,
+        # и TLS клиента пускает. Но при подключении к MQTT срок видит политика.
         resumed = RawClient(session=tls_session)
         self.addCleanup(resumed.close)
-        self.assertTrue(resumed.socket.session_reused and resumed.connected, "сессия не возобновилась, обход не проверен")
-        self.assertEqual(resumed.publish(), NOT_AUTHORIZED)
+        self.assertTrue(resumed.socket.session_reused, "сессия не возобновилась, обход не проверен")
+        self.assertEqual(resumed.answer, NOT_AUTHORIZED)
 
 
 if __name__ == "__main__":

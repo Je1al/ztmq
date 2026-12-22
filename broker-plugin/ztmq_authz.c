@@ -1,8 +1,12 @@
 /*
  * Плагин авторизации ZTMQ для Mosquitto (PEP, точка применения политики).
  *
- * Брокер вызывает on_acl_check на каждую публикацию, подписку, отписку и доставку
- * сообщения клиенту. Плагин описывает операцию в JSON, спрашивает OPA и исполняет ответ.
+ * Брокер вызывает on_basic_auth на каждое подключение и on_acl_check на каждую публикацию,
+ * подписку, отписку и доставку сообщения клиенту. Плагин описывает запрос в JSON, спрашивает
+ * OPA и исполняет ответ.
+ *
+ * Имя клиента плагин берёт только из проверенного сертификата и сам сообщает его брокеру. То,
+ * как клиент назвал себя в запросе на подключение, нигде не используется.
  *
  * Главное правило: доступ есть только при явном "allow": true. Нет ответа, таймаут,
  * ошибка HTTP, испорченный JSON, нет сертификата - всё это отказ.
@@ -50,17 +54,28 @@ struct response {
 	size_t length;
 };
 
-/* То, что известно о клиенте из его сертификата, кроме имени. */
+/* Имя не длиннее 63 знаков, как в политике и у CA, плюс нуль в конце. */
+#define MAX_NAME 64
 #define MAX_ROLE 32
 
 /* Номер по стандарту занимает до 20 байт. Запас на случай других CA, плюс нуль в конце. */
 #define MAX_SERIAL_BYTES 32
 #define MAX_SERIAL (MAX_SERIAL_BYTES * 2 + 1)
 
+/* То, что известно о клиенте из его сертификата. */
 struct identity {
 	time_t not_after; /* конец срока, Unix-время */
+	char name[MAX_NAME];
 	char role[MAX_ROLE];
 	char serial[MAX_SERIAL]; /* номер сертификата */
+};
+
+/* Чем закончился вопрос к политике. Доступ даёт только ALLOWED. */
+enum outcome {
+	DENIED,     /* OPA запретила, или спрашивать не о ком: у клиента нет сертификата */
+	ALLOWED,    /* OPA разрешила */
+	UNANSWERED, /* OPA не ответила: таймаут, нет соединения, работает предохранитель */
+	BROKEN,     /* ответ есть, а решения в нём нет: ошибка HTTP, испорченный JSON */
 };
 
 static mosquitto_plugin_id_t *plugin_id;
@@ -100,33 +115,34 @@ static const char *action_name(int access)
 }
 
 /*
- * Роль клиента: поле OU сертификата, его задаёт шаблон CA. Если поля нет, их несколько
- * или значение подозрительное, роль остаётся пустой, и политика такому клиенту откажет.
+ * Читает поле из имени владельца сертификата. Поле должно быть ровно одно, а в нём только
+ * знаки из alphabet: нулевой байт внутри строки иначе обрезал бы её до чужого имени или роли.
+ * Если что-то не так, text остаётся пустым.
  */
-static void read_role(const X509 *certificate, char role[MAX_ROLE])
+static bool read_field(const X509 *certificate, int field, const char *alphabet, char *text, int size)
 {
 	const X509_NAME *subject = X509_get_subject_name(certificate);
-	int index = X509_NAME_get_index_by_NID(subject, NID_organizationalUnitName, -1);
+	int index = X509_NAME_get_index_by_NID(subject, field, -1);
 
-	role[0] = '\0';
-	if (index < 0 || X509_NAME_get_index_by_NID(subject, NID_organizationalUnitName, index) >= 0) {
-		return;
+	text[0] = '\0';
+	if (index < 0 || X509_NAME_get_index_by_NID(subject, field, index) >= 0) {
+		return false;
 	}
 
 	const ASN1_STRING *value = X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subject, index));
-	const unsigned char *text = ASN1_STRING_get0_data(value);
+	const unsigned char *bytes = ASN1_STRING_get0_data(value);
 	int length = ASN1_STRING_length(value);
-	if (length <= 0 || length >= MAX_ROLE) {
-		return;
+	if (length <= 0 || length >= size) {
+		return false;
 	}
-	/* Только a-z: нулевой байт внутри строки иначе обрезал бы её до чужой роли. */
 	for (int i = 0; i < length; i++) {
-		if (text[i] < 'a' || text[i] > 'z') {
-			return;
+		if (memchr(alphabet, bytes[i], strlen(alphabet)) == NULL) {
+			return false;
 		}
 	}
-	memcpy(role, text, (size_t)length);
-	role[length] = '\0';
+	memcpy(text, bytes, (size_t)length);
+	text[length] = '\0';
+	return true;
 }
 
 /*
@@ -153,7 +169,11 @@ static bool read_serial(const X509 *certificate, char serial[MAX_SERIAL])
 	return ok;
 }
 
-/* Читает срок, роль и номер из сертификата клиента. false, если сертификата нет. */
+/*
+ * Читает сведения из сертификата клиента. false, если сертификата нет или имя в нём не годится.
+ * Имя это поле CN, роль OU, оба задаёт CA. Без роли клиент остаётся известен, но политика ему
+ * откажет.
+ */
 static bool read_identity(const struct mosquitto *client, struct identity *identity)
 {
 	X509 *certificate = mosquitto_client_certificate(client);
@@ -163,17 +183,23 @@ static bool read_identity(const struct mosquitto *client, struct identity *ident
 
 	struct tm utc;
 	bool ok = ASN1_TIME_to_tm(X509_get0_notAfter(certificate), &utc) == 1
-		&& read_serial(certificate, identity->serial);
+		&& read_serial(certificate, identity->serial)
+		&& read_field(certificate, NID_commonName, "abcdefghijklmnopqrstuvwxyz0123456789-",
+				identity->name, MAX_NAME);
 	if (ok) {
 		identity->not_after = timegm(&utc);
-		read_role(certificate, identity->role);
+		(void)read_field(certificate, NID_organizationalUnitName, "abcdefghijklmnopqrstuvwxyz",
+				identity->role, MAX_ROLE);
 	}
 	X509_free(certificate); /* брокер отдаёт копию, освобождать её должны мы */
 	return ok;
 }
 
-/* Запрос к политике в виде JSON. Результат освобождает cJSON_free. NULL при нехватке памяти. */
-static char *build_request(const char *id, const struct identity *identity, const char *action, const char *topic)
+/*
+ * Запрос к политике в виде JSON. topic равен NULL у подключения: топика у него нет.
+ * Результат освобождает cJSON_free. NULL при нехватке памяти.
+ */
+static char *build_request(const struct identity *identity, const char *action, const char *topic)
 {
 	char *text = NULL;
 	cJSON *root = cJSON_CreateObject();
@@ -181,8 +207,8 @@ static char *build_request(const char *id, const struct identity *identity, cons
 	cJSON *client = cJSON_AddObjectToObject(input, "client");
 
 	if (cJSON_AddStringToObject(input, "action", action) != NULL
-			&& cJSON_AddStringToObject(input, "topic", topic) != NULL
-			&& cJSON_AddStringToObject(client, "id", id) != NULL
+			&& (topic == NULL || cJSON_AddStringToObject(input, "topic", topic) != NULL)
+			&& cJSON_AddStringToObject(client, "id", identity->name) != NULL
 			&& cJSON_AddStringToObject(client, "role", identity->role) != NULL
 			&& cJSON_AddStringToObject(client, "cert_serial", identity->serial) != NULL
 			&& cJSON_AddNumberToObject(client, "cert_not_after", (double)identity->not_after) != NULL) {
@@ -241,46 +267,42 @@ static bool ask_opa(const char *request, struct response *response, const char *
 }
 
 /*
- * Решение по одной операции. identity - клиент, о котором спрашиваем. reason указывает на строку для лога, она действительна
- * до удаления answer. answer вызывающий освобождает через cJSON_Delete. unanswered становится
- * true, если решения нет, потому что OPA не ответила или её сейчас не спрашиваем.
+ * Решение по одной операции или подключению. identity - клиент, о котором спрашиваем, NULL, если
+ * сертификата нет. reason указывает на строку для лога, она действительна до удаления answer.
+ * answer вызывающий освобождает через cJSON_Delete.
  */
-static bool decide(const struct mosquitto_evt_acl_check *operation, const char *id,
-		const struct identity *identity, const char *action, cJSON **answer, const char **reason,
-		bool *unanswered)
+static enum outcome decide(const struct identity *identity, const char *action, const char *topic,
+		cJSON **answer, const char **reason)
 {
 	static struct response response;
 
-	*unanswered = false;
-
-	if (id == NULL || action == NULL || operation->topic == NULL) {
-		*reason = "incomplete_request";
-		return false;
-	}
 	if (identity == NULL) {
 		*reason = "no_certificate";
-		return false;
+		return DENIED;
 	}
-
+	if (action == NULL) {
+		*reason = "incomplete_request";
+		return DENIED;
+	}
 	if (now_ms() < paused_until) {
 		*reason = "opa_paused";
-		*unanswered = true;
-		return false;
+		return UNANSWERED;
 	}
 
-	char *request = build_request(id, identity, action, operation->topic);
+	char *request = build_request(identity, action, topic);
 	if (request == NULL) {
 		*reason = "out_of_memory";
-		return false;
+		return BROKEN;
 	}
 
 	const char *error = NULL;
-	bool answered = ask_opa(request, &response, &error, unanswered);
+	bool silent;
+	bool answered = ask_opa(request, &response, &error, &silent);
 	cJSON_free(request);
 	if (!answered) {
 		mosquitto_log_printf(MOSQ_LOG_WARNING, LOG_PREFIX "no decision from OPA: %s", error);
 		*reason = "opa_unavailable";
-		return false;
+		return silent ? UNANSWERED : BROKEN;
 	}
 
 	/* true в конце: после JSON не должно быть ничего лишнего, иначе ответ испорчен. */
@@ -292,10 +314,74 @@ static bool decide(const struct mosquitto_evt_acl_check *operation, const char *
 
 	if (!cJSON_IsBool(allow)) {
 		*reason = "bad_opa_answer";
-		return false;
+		return BROKEN;
 	}
 	*reason = cJSON_IsString(why) ? why->valuestring : "-";
-	return cJSON_IsTrue(allow);
+	return cJSON_IsTrue(allow) ? ALLOWED : DENIED;
+}
+
+/* Разрешённых операций много, они видны только при log_type debug. */
+static void log_outcome(enum outcome outcome, const char *id, const char *action, const char *topic,
+		const char *reason)
+{
+	mosquitto_log_printf(outcome == ALLOWED ? MOSQ_LOG_DEBUG : MOSQ_LOG_NOTICE,
+			LOG_PREFIX "%s client=%s action=%s topic=%s reason=%s",
+			outcome == ALLOWED ? "allow" : "deny", id, action ? action : "-", topic ? topic : "-", reason);
+}
+
+/*
+ * Клиент хочет подключиться. Второе подключение с тем же именем вытесняет первое, поэтому имя
+ * должно быть настоящим, а отказ должен прийти раньше вытеснения. Брокер вызывает нас как раз
+ * до него (решение 099).
+ *
+ * Доверие к клиенту отказ не меняет, и событие о нём trust-сервису не отправляется: стучаться
+ * может вор с отозванным ключом, а пострадало бы доверие к хозяину.
+ */
+static int on_basic_auth(int event, void *event_data, void *userdata)
+{
+	const struct mosquitto_evt_basic_auth *connection = event_data;
+	struct identity identity;
+	(void)event;
+	(void)userdata;
+
+	if (!read_identity(connection->client, &identity)) {
+		log_outcome(DENIED, "-", "connect", NULL, "no_certificate");
+		return MOSQ_ERR_AUTH;
+	}
+
+	/* Имя назначаем до решения: иначе в логе об отказе брокер написал бы то, что выдумал клиент. */
+	int rc = mosquitto_set_clientid(connection->client, identity.name);
+	if (rc == MOSQ_ERR_ALREADY_EXISTS) {
+		/*
+		 * Так Mosquitto отвечает только про клиента, который уже подключён. Когда у брокера
+		 * обновляется сертификат, он получает сигнал HUP и спрашивает нас заново обо всех сразу.
+		 * Имя у них уже наше, а права проверяет каждая операция. Если спросить OPA и здесь, то
+		 * при её сбое ротация оборвала бы связь всем.
+		 */
+		bool same = strcmp(mosquitto_client_id(connection->client), identity.name) == 0;
+		return same ? MOSQ_ERR_SUCCESS : MOSQ_ERR_AUTH;
+	}
+	if (rc != MOSQ_ERR_SUCCESS
+			|| mosquitto_set_username(connection->client, identity.name) != MOSQ_ERR_SUCCESS) {
+		log_outcome(BROKEN, identity.name, "connect", NULL, "name_not_set");
+		return MOSQ_ERR_AUTH;
+	}
+
+	const char *reason = "-";
+	cJSON *answer = NULL;
+	enum outcome outcome = decide(&identity, "connect", NULL, &answer, &reason);
+	log_outcome(outcome, identity.name, "connect", NULL, reason);
+	cJSON_Delete(answer);
+
+	switch (outcome) {
+	case ALLOWED:
+		return MOSQ_ERR_SUCCESS;
+	case DENIED:
+		return MOSQ_ERR_AUTH;
+	default:
+		/* Решения нет. Клиент получит «сервер недоступен» и поймёт, что дело не в сертификате. */
+		return MOSQ_ERR_SERVER_UNAVAILABLE;
+	}
 }
 
 static int on_acl_check(int event, void *event_data, void *userdata)
@@ -304,31 +390,22 @@ static int on_acl_check(int event, void *event_data, void *userdata)
 	(void)event;
 	(void)userdata;
 
-	/* Имя пользователя брокер берёт из CN проверенного сертификата. */
-	const char *id = mosquitto_client_username(operation->client);
-	const char *action = action_name(operation->access);
+	/* Без топика операция неполная, такой же отказ. */
+	const char *action = operation->topic != NULL ? action_name(operation->access) : NULL;
 	const char *reason = "-";
 	cJSON *answer = NULL;
 	struct identity identity;
 	bool known = read_identity(operation->client, &identity);
-	bool unanswered;
+	const char *id = known ? identity.name : "-";
 
-	bool allowed = decide(operation, id, known ? &identity : NULL, action, &answer, &reason, &unanswered);
-
-	/* Разрешённых операций много, они видны только при log_type debug. */
-	mosquitto_log_printf(allowed ? MOSQ_LOG_DEBUG : MOSQ_LOG_NOTICE,
-			LOG_PREFIX "%s client=%s action=%s topic=%s reason=%s",
-			allowed ? "allow" : "deny",
-			id ? id : "-",
-			action ? action : "-",
-			operation->topic ? operation->topic : "-",
-			reason);
+	enum outcome outcome = decide(known ? &identity : NULL, action, operation->topic, &answer, &reason);
+	log_outcome(outcome, id, action, operation->topic, reason);
 
 	/* Доставка сообщения клиенту - не его действие, о нём она ничего не говорит. */
-	if (known && id != NULL && action != NULL && operation->access != MOSQ_ACL_READ) {
+	if (known && action != NULL && operation->access != MOSQ_ACL_READ) {
 		events_send(&(struct event){
 			.client = id, .role = identity.role, .action = action,
-			.allowed = allowed, .reason = reason, .size = operation->payloadlen,
+			.allowed = outcome == ALLOWED, .reason = reason, .size = operation->payloadlen,
 		});
 	}
 	cJSON_Delete(answer);
@@ -341,26 +418,24 @@ static int on_acl_check(int event, void *event_data, void *userdata)
 	 * а тот отправит сообщение снова. Получатель без разрешения его по-прежнему не получит.
 	 * Mosquitto запишет в лог «out of memory», настоящая причина в строке перед ней.
 	 */
-	if (unanswered && operation->access == MOSQ_ACL_READ) {
-		mosquitto_log_printf(MOSQ_LOG_WARNING, LOG_PREFIX "delivery to %s not checked, publication left unconfirmed",
-				id ? id : "-");
+	if (outcome == UNANSWERED && operation->access == MOSQ_ACL_READ) {
+		mosquitto_log_printf(MOSQ_LOG_WARNING, LOG_PREFIX "delivery to %s not checked, publication left unconfirmed", id);
 		return MOSQ_ERR_UNKNOWN;
 	}
 	/* Остальные коды ошибок брокер обрабатывает иначе, поэтому отказ всегда один и тот же. */
-	return allowed ? MOSQ_ERR_SUCCESS : MOSQ_ERR_ACL_DENIED;
+	return outcome == ALLOWED ? MOSQ_ERR_SUCCESS : MOSQ_ERR_ACL_DENIED;
 }
 
 static int on_connect(int event, void *event_data, void *userdata)
 {
 	const struct mosquitto_evt_connect *connection = event_data;
-	const char *id = mosquitto_client_username(connection->client);
 	struct identity identity;
 	(void)event;
 	(void)userdata;
 
-	if (id != NULL && read_identity(connection->client, &identity)) {
+	if (read_identity(connection->client, &identity)) {
 		events_send(&(struct event){
-			.client = id, .role = identity.role, .action = "connect",
+			.client = identity.name, .role = identity.role, .action = "connect",
 			.allowed = true, .reason = "connected",
 		});
 	}
@@ -368,7 +443,7 @@ static int on_connect(int event, void *event_data, void *userdata)
 }
 
 /*
- * Второе подключение с тем же именем вытесняет первое, так требует MQTT. Имя брокер берёт из
+ * Второе подключение с тем же именем вытесняет первое, так требует MQTT. Имя мы берём из
  * сертификата, значит, второй подключился с тем же ключом. Один раз так бывает после обрыва
  * связи, а подряд - когда ключом пользуются двое (решение 098). Сколько это «подряд», решает
  * trust-сервис. Брокер вызывает нас до закрытия прежнего соединения, поэтому сертификат ещё
@@ -384,10 +459,9 @@ static int on_disconnect(int event, void *event_data, void *userdata)
 	if (connection->reason != MOSQ_ERR_SESSION_TAKEN_OVER) {
 		return MOSQ_ERR_SUCCESS;
 	}
-	const char *id = mosquitto_client_username(connection->client);
-	if (id != NULL && read_identity(connection->client, &identity)) {
+	if (read_identity(connection->client, &identity)) {
 		events_send(&(struct event){
-			.client = id, .role = identity.role, .action = "takeover",
+			.client = identity.name, .role = identity.role, .action = "takeover",
 			.allowed = true, .reason = "session_taken_over",
 		});
 	}
@@ -502,6 +576,9 @@ int mosquitto_plugin_init(mosquitto_plugin_id_t *identifier, void **userdata,
 
 	int rc = mosquitto_callback_register(plugin_id, MOSQ_EVT_ACL_CHECK, on_acl_check, NULL, NULL);
 	if (rc == MOSQ_ERR_SUCCESS) {
+		rc = mosquitto_callback_register(plugin_id, MOSQ_EVT_BASIC_AUTH, on_basic_auth, NULL, NULL);
+	}
+	if (rc == MOSQ_ERR_SUCCESS) {
 		rc = mosquitto_callback_register(plugin_id, MOSQ_EVT_CONNECT, on_connect, NULL, NULL);
 	}
 	if (rc == MOSQ_ERR_SUCCESS) {
@@ -524,6 +601,7 @@ int mosquitto_plugin_cleanup(void *userdata, struct mosquitto_opt *options, int 
 	(void)option_count;
 
 	int rc = mosquitto_callback_unregister(plugin_id, MOSQ_EVT_ACL_CHECK, on_acl_check, NULL);
+	mosquitto_callback_unregister(plugin_id, MOSQ_EVT_BASIC_AUTH, on_basic_auth, NULL);
 	mosquitto_callback_unregister(plugin_id, MOSQ_EVT_CONNECT, on_connect, NULL);
 	mosquitto_callback_unregister(plugin_id, MOSQ_EVT_DISCONNECT, on_disconnect, NULL);
 	http_close();
