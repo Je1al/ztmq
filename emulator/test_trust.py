@@ -126,7 +126,21 @@ class TrustTest(unittest.TestCase):
         self.start("device-shared")
         self.join("device-shared")
         state = self.wait_for_score("device-shared", lambda score: score < QUARANTINE, timeout=20)
-        self.assertEqual(state["last_penalty"]["reason"], "connects")
+        # Подключаются раз в секунду: видно и по числу подключений, и по перехватам сессии.
+        self.assertIn(state["last_penalty"]["reason"], ("connects", "takeovers"))
+
+    def test_polite_twin(self):
+        """Вор переподключается не чаще раза в 5 секунд, как прошивка ESP32. По числу подключений
+        он не виден (решение 097), выдают его только перехваты сессии (решение 098)."""
+        owner = self.start("device-twin")
+        owner._client.reconnect_delay_set(5, 5)
+        time.sleep(5)  # иначе в первое окно попали бы три подключения
+        started = time.monotonic()
+        thief = self.join("device-twin")
+        thief._client.reconnect_delay_set(5, 5)
+        state = self.wait_for_score("device-twin", lambda score: score < QUARANTINE, timeout=60)
+        self.assertEqual(state["last_penalty"]["reason"], "takeovers")
+        print(f"\nдвойник в карантине через {time.monotonic() - started:.0f} с")
 
     def test_operator_is_not_scored(self):
         own = CERTS / "operators/operator-1"

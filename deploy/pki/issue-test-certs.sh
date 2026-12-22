@@ -36,7 +36,7 @@ short_lived() {
 
 # Устройства для тестов доверия и отзыва: у каждого теста своё, чтобы они не влияли друг на друга.
 later=$(( $(date +%s) + 3600 ))
-for id in device-calm device-flood device-new device-scan device-shared device-steady \
+for id in device-calm device-flood device-new device-scan device-shared device-twin device-steady \
     device-revoked device-replaced device-returned \
     device-renewing device-renew-bad device-renew-revoked \
     device-stolen device-stolen-late device-repeat device-rotating device-unplugged \

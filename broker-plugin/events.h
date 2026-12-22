@@ -8,7 +8,7 @@
 struct event {
 	const char *client; /* CN сертификата */
 	const char *role;   /* OU сертификата */
-	const char *action; /* publish, subscribe, unsubscribe, connect */
+	const char *action; /* publish, subscribe, unsubscribe, connect, takeover */
 	const char *reason; /* причина решения */
 	bool allowed;
 	uint32_t size;      /* размер сообщения в байтах */

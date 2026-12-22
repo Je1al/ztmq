@@ -39,6 +39,13 @@ type Config struct {
 	ConnectPenalty int
 	// MaxCounted - не больше стольких нарушений и подключений учитываем за одно окно.
 	MaxCounted int
+
+	// FreeTakeovers перехватов сессии за TakeoverWindows окон прощаем: один бывает после каждого
+	// обрыва связи. За каждый следующий штраф. Окно здесь не годится: два устройства с одним
+	// ключом выбивают друг друга раз в несколько секунд, и на окно приходится один-два перехвата.
+	FreeTakeovers   int
+	TakeoverWindows int
+	TakeoverPenalty int
 }
 
 // DefaultConfig - стартовые значения. Обоснование: docs/trust-model.md.
@@ -63,5 +70,9 @@ func DefaultConfig() Config {
 		FreeConnects:     2,
 		ConnectPenalty:   10,
 		MaxCounted:       5,
+
+		FreeTakeovers:   3,
+		TakeoverWindows: 12,
+		TakeoverPenalty: 10,
 	}
 }

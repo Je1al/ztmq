@@ -66,10 +66,22 @@ func TestOnlyOwnViolationsArePunished(t *testing.T) {
 	}
 }
 
+// Плагин сообщает о перехвате сессии отдельным событием (решение 098). Три прощаем.
+func TestTakeoversReachTheModel(t *testing.T) {
+	s := newService()
+	for seq, want := range []int{70, 70, 70, 60, 50} {
+		feed(s, seq+1, start.Add(time.Duration(seq)*7*time.Second), "device", "takeover", true, "session_taken_over")
+		if got := score(t, s); got != want {
+			t.Errorf("перехват %d: доверие %d, ожидалось %d", seq+1, got, want)
+		}
+	}
+}
+
 func TestOnlyDevicesAreScored(t *testing.T) {
 	s := newService()
 	for seq, role := range []string{"operator", "", "admin"} {
-		feed(s, seq+1, start, role, "publish", true, "allowed")
+		feed(s, 2*seq+1, start, role, "publish", true, "allowed")
+		feed(s, 2*seq+2, start, role, "takeover", true, "session_taken_over")
 	}
 	if clients := s.Status().Clients; len(clients) != 0 {
 		t.Errorf("доверие посчитано для %v", clients)

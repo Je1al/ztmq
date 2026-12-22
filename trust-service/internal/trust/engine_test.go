@@ -175,6 +175,66 @@ func TestSharedKeyIsDetected(t *testing.T) {
 	s.want(took <= 30*time.Second, "карантин через %v", took)
 }
 
+// takeover - второе подключение с тем же ключом вытеснило первое. Брокер сообщает о нём раньше,
+// чем о самом подключении.
+func (s *sim) takeover() {
+	s.send(Takeover, 0)
+	s.send(Connect, 0)
+}
+
+// Опыт на двух ESP32 (решение 097): прошивка ждёт 5 секунд перед переподключением, и платы
+// выбивали друг друга раз в 7 секунд. По частоте подключений этого не видно.
+func TestPoliteTwinIsDetected(t *testing.T) {
+	s := trusted(t)
+	start := s.now
+	for s.score() >= restricted && s.now.Sub(start) < 10*time.Minute {
+		s.periodic(7*time.Second, 2*time.Second)
+		s.takeover()
+	}
+	last, _ := s.engine.LastPenalty(s.id)
+	s.want(last.Reason == KeyShared, "причина %q", last.Reason)
+	s.want(s.now.Sub(start) < 90*time.Second, "карантин только через %v", s.now.Sub(start))
+	t.Logf("карантин через %v после появления двойника", s.now.Sub(start).Round(time.Second))
+}
+
+// Обрыв связи: устройство уже подключилось снова, а брокер ещё держит прежнее соединение.
+func TestReconnectsAreNotATwin(t *testing.T) {
+	for name, every := range map[string]time.Duration{"раз в минуту": time.Minute, "раз в 5 минут": 5 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			s := trusted(t)
+			for range 60 {
+				s.periodic(every, 2*time.Second)
+				s.takeover()
+			}
+			_, punished := s.engine.LastPenalty(s.id)
+			s.want(!punished, "штраф за обычные обрывы связи")
+		})
+	}
+	t.Run("три подряд и тишина", func(t *testing.T) {
+		s := trusted(t)
+		for range 10 {
+			for range 3 {
+				s.periodic(6*time.Second, 2*time.Second)
+				s.takeover()
+			}
+			s.periodic(2*time.Minute, 2*time.Second)
+		}
+		_, punished := s.engine.LastPenalty(s.id)
+		s.want(!punished, "штраф за три обрыва подряд")
+	})
+}
+
+func TestTakeoversSurviveClockGoingBackwards(t *testing.T) {
+	s := trusted(t)
+	for range 3 {
+		s.takeover()
+	}
+	s.now = s.now.Add(-time.Hour)
+	s.takeover()
+	last, _ := s.engine.LastPenalty(s.id)
+	s.want(last.Reason != KeyShared, "перехваты «из будущего» засчитаны")
+}
+
 func TestOversizedMessages(t *testing.T) {
 	s := trusted(t)
 	s.now = s.now.Add(2 * time.Second)

@@ -30,6 +30,8 @@ const (
 	Violation
 	// Connect - новое подключение.
 	Connect
+	// Takeover - перехват сессии: второе подключение с тем же ключом вытеснило первое.
+	Takeover
 )
 
 // Event - одно действие устройства. Client берётся из проверенного сертификата.
@@ -48,6 +50,7 @@ const (
 	SizeAnomaly   Reason = "size"
 	TopicViolated Reason = "violation"
 	ConnectStorm  Reason = "connects"
+	KeyShared     Reason = "takeovers"
 )
 
 // Penalty - одно снижение доверия.
@@ -79,6 +82,9 @@ type client struct {
 	rate    baseline
 	size    baseline
 	current window
+	// Последние перехваты сессии. В файл не сохраняются: доверие уже снижено, а если ключом
+	// по-прежнему пользуются двое, новые перехваты наберутся за секунды.
+	takeovers []time.Time
 }
 
 // window - что произошло за текущий отрезок времени.
@@ -165,6 +171,8 @@ func (e *Engine) Observe(event Event) {
 		if extra := w.connects - e.cfg.FreeConnects; extra > 0 && extra <= e.cfg.MaxCounted {
 			e.punish(c, event.Time, ConnectStorm, e.cfg.ConnectPenalty)
 		}
+	case Takeover:
+		e.checkTakeovers(c, event.Time)
 	}
 }
 
@@ -223,6 +231,20 @@ func (e *Engine) checkSize(c *client, now time.Time) {
 	w := &c.current
 	for step := steps(float64(w.maxSize), limit); w.sizeSteps < step; w.sizeSteps++ {
 		e.punish(c, now, SizeAnomaly, e.cfg.SizePenalty[w.sizeSteps])
+	}
+}
+
+// checkTakeovers считает перехваты за последние TakeoverWindows окон, а не за текущее окно.
+func (e *Engine) checkTakeovers(c *client, now time.Time) {
+	horizon := time.Duration(e.cfg.TakeoverWindows) * e.cfg.Window
+	c.takeovers = slices.DeleteFunc(c.takeovers, func(t time.Time) bool {
+		age := now.Sub(t)
+		return age >= horizon || age < 0 // age < 0: часы перевели назад
+	})
+	c.takeovers = append(c.takeovers, now)
+	if extra := len(c.takeovers) - e.cfg.FreeTakeovers; extra > 0 {
+		e.punish(c, now, KeyShared, e.cfg.TakeoverPenalty)
+		c.takeovers = c.takeovers[extra:] // больше помнить незачем
 	}
 }
 

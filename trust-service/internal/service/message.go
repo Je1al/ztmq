@@ -49,6 +49,8 @@ func (m message) event() (trust.Event, bool) {
 		event.Kind = trust.Publish
 	case m.Action == "connect":
 		event.Kind = trust.Connect
+	case m.Action == "takeover":
+		event.Kind = trust.Takeover
 	default: // разрешённые подписки ни о чём не говорят
 		return trust.Event{}, false
 	}

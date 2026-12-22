@@ -367,6 +367,33 @@ static int on_connect(int event, void *event_data, void *userdata)
 	return MOSQ_ERR_SUCCESS;
 }
 
+/*
+ * Второе подключение с тем же именем вытесняет первое, так требует MQTT. Имя брокер берёт из
+ * сертификата, значит, второй подключился с тем же ключом. Один раз так бывает после обрыва
+ * связи, а подряд - когда ключом пользуются двое (решение 098). Сколько это «подряд», решает
+ * trust-сервис. Брокер вызывает нас до закрытия прежнего соединения, поэтому сертификат ещё
+ * доступен.
+ */
+static int on_disconnect(int event, void *event_data, void *userdata)
+{
+	const struct mosquitto_evt_disconnect *connection = event_data;
+	struct identity identity;
+	(void)event;
+	(void)userdata;
+
+	if (connection->reason != MOSQ_ERR_SESSION_TAKEN_OVER) {
+		return MOSQ_ERR_SUCCESS;
+	}
+	const char *id = mosquitto_client_username(connection->client);
+	if (id != NULL && read_identity(connection->client, &identity)) {
+		events_send(&(struct event){
+			.client = id, .role = identity.role, .action = "takeover",
+			.allowed = true, .reason = "session_taken_over",
+		});
+	}
+	return MOSQ_ERR_SUCCESS;
+}
+
 /* Одно HTTP-соединение на всё время работы: не тратим время на подключение к OPA. */
 static bool http_open(const char *socket_path, long timeout_ms)
 {
@@ -477,6 +504,9 @@ int mosquitto_plugin_init(mosquitto_plugin_id_t *identifier, void **userdata,
 	if (rc == MOSQ_ERR_SUCCESS) {
 		rc = mosquitto_callback_register(plugin_id, MOSQ_EVT_CONNECT, on_connect, NULL, NULL);
 	}
+	if (rc == MOSQ_ERR_SUCCESS) {
+		rc = mosquitto_callback_register(plugin_id, MOSQ_EVT_DISCONNECT, on_disconnect, NULL, NULL);
+	}
 	if (rc != MOSQ_ERR_SUCCESS) {
 		http_close();
 		events_close();
@@ -495,6 +525,7 @@ int mosquitto_plugin_cleanup(void *userdata, struct mosquitto_opt *options, int 
 
 	int rc = mosquitto_callback_unregister(plugin_id, MOSQ_EVT_ACL_CHECK, on_acl_check, NULL);
 	mosquitto_callback_unregister(plugin_id, MOSQ_EVT_CONNECT, on_connect, NULL);
+	mosquitto_callback_unregister(plugin_id, MOSQ_EVT_DISCONNECT, on_disconnect, NULL);
 	http_close();
 	events_close();
 	return rc;
