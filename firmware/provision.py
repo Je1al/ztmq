@@ -26,6 +26,9 @@ from pathlib import Path
 import serial
 
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+# Ответ платы. Искать надо по всей строке: Wi-Fi печатает журнал по частям, и ответ может оказаться
+# после начала чужой строки: «I (620) wifi:ZTMQ STATUS {...}».
+ANSWER = re.compile(r"ZTMQ ([A-Z]+) ?(.*)")
 CHUNK = 400  # base64 по кусочку: длина кратна 4, строка влезает в буфер платы
 
 
@@ -61,15 +64,21 @@ class Board:
             while b"\n" in self.buffer:
                 raw, self.buffer = self.buffer.split(b"\n", 1)
                 line = raw.decode(errors="replace").strip("\r")
-                if line.startswith("ZTMQ "):
-                    kind, _, rest = line[5:].partition(" ")
+                answer = ANSWER.search(line)
+                if answer:
+                    kind, rest = answer.groups()
                     if kind == "ERROR":
                         raise Refused(rest)
                     if kind in kinds:
                         return kind, rest
-                elif self.verbose and line:
-                    print(f"  плата: {line}", file=sys.stderr)
+                elif line:
+                    self.on_log(line)
         raise TimeoutError(f"плата не ответила за {timeout} с (ждали {', '.join(kinds)})")
+
+    def on_log(self, line):
+        """Строка журнала платы."""
+        if self.verbose:
+            print(f"  плата: {line}", file=sys.stderr)
 
     def command(self, line, kinds=("OK",), timeout=15):
         self.port.write(line.encode() + b"\n")
@@ -106,6 +115,29 @@ def run(command, **options):
     if result.returncode != 0:
         raise RuntimeError(f"{command}:\n{result.stderr.strip() or result.stdout.strip()}")
     return result.stdout
+
+
+def request_csr(board):
+    """Просит плату создать ключ и возвращает запрос на сертификат."""
+    for _ in range(20):  # радио включается не сразу, а ключ без него создавать нельзя
+        try:
+            return base64.b64decode(board.command("csr", ("CSR",), timeout=30)[1])
+        except Refused as error:
+            if "радио" not in str(error):
+                raise
+            time.sleep(0.5)
+    raise SystemExit("Плата не включила радио")
+
+
+def install(board, certificate, ca):
+    """Передаёт плате сертификат и корень CA. Возвращает конец срока, плата после этого перезапускается."""
+    for name, text in (("cert", certificate), ("ca", ca)):
+        encoded = b64(text)
+        for start in range(0, len(encoded), CHUNK):
+            board.command(f"put {name} {encoded[start:start + CHUNK]}")
+    digest = [hashlib.sha256(t.encode()).hexdigest() for t in (certificate, ca)]
+    _, answer = board.command(f"install {digest[0]} {digest[1]}")
+    return int(answer.split()[-1])
 
 
 def provision(args):
@@ -154,19 +186,10 @@ def provision(args):
         wait_connected(board, args, ssid, host, restart=False)
         return
 
-    for _ in range(20):  # радио включается не сразу, а ключ без него создавать нельзя
-        try:
-            _, csr = board.command("csr", ("CSR",), timeout=30)
-            break
-        except Refused as error:
-            if "радио" not in str(error):
-                raise
-            time.sleep(0.5)
-    else:
-        raise SystemExit("Плата не включила радио")
+    csr = request_csr(board)
     folder = Path(args.certs) / "devices" / args.id
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "tls.csr").write_bytes(base64.b64decode(csr))
+    (folder / "tls.csr").write_bytes(csr)
     print("Плата создала ключ и прислала запрос на сертификат, ключ остался на ней")
 
     run(args.sign.format(id=args.id))
@@ -179,14 +202,8 @@ def provision(args):
         raise
     print("CA выдал сертификат, он внесён в реестр")
 
-    ca = Path(args.ca).read_text()
-    for name, text in (("cert", certificate), ("ca", ca)):
-        encoded = b64(text)
-        for start in range(0, len(encoded), CHUNK):
-            board.command(f"put {name} {encoded[start:start + CHUNK]}")
-    digest = [hashlib.sha256(t.encode()).hexdigest() for t in (certificate, ca)]
-    _, answer = board.command(f"install {digest[0]} {digest[1]}")
-    until = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(int(answer.split()[-1])))
+    not_after = install(board, certificate, Path(args.ca).read_text())
+    until = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(not_after))
     print(f"Сертификат на плате, действует до {until}. Плата перезапускается")
     wait_connected(board, args, ssid, host, restart=True)
 

@@ -12,7 +12,8 @@
 # У устройства с TPM ключ создаёт сам TPM, и наружу он не выходит (решение 089). Для такого
 # устройства только --csr: сертификат выпускается по запросу, который подписан ключом из TPM.
 #
-# Срок по умолчанию 24 часа, для тестов его меняет переменная CERT_LIFETIME.
+# Срок по умолчанию 24 часа, для тестов его меняет переменная CERT_LIFETIME. CERT_NOT_BEFORE сдвигает
+# начало срока в прошлое (например, -15m): так замер на плате не ждёт обновления 16 часов.
 set -euo pipefail
 umask 077
 
@@ -85,7 +86,7 @@ if [ -n "$csr" ]; then
     --provisioner "$provisioner" \
     --provisioner-password-file "/issuer/$provisioner-password" \
     --ca-url https://step-ca:9000 --root /issuer/root_ca.crt \
-    --not-after "${CERT_LIFETIME:-24h}"
+    ${CERT_NOT_BEFORE:+"--not-before=$CERT_NOT_BEFORE"} --not-after "${CERT_LIFETIME:-24h}"
   files=(tls.crt)
 else
   step ca certificate "$name" "$tmp/tls.crt" "$tmp/tls.key" "${sans[@]}" \

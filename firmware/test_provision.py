@@ -93,7 +93,8 @@ class FakeBoard(threading.Thread):
             self.say(f"ZTMQ READY {self.config['id']}")
         elif command == "status":
             ready = self.installed is not None
-            self.say("ZTMQ STATUS " + json.dumps({
+            # Как на настоящей плате: Wi-Fi успел напечатать только начало своей строки.
+            self.say("I (620) wifi:ZTMQ STATUS " + json.dumps({
                 "id": self.config["id"] if self.config else "", "certificate": ready, "not_after": 0,
                 "network": True, "wifi_reason": 0, "connected": ready, "connect_ms": 840}))
         else:

@@ -81,6 +81,7 @@ flowchart LR
 - [x] Сравнение с AWS IoT Core и Device Defender
 - [x] Обзор аналогов: Azure IoT Hub и Event Grid, EMQX, HiveMQ
 - [x] Прошивка ESP32: работает на ESP32-S3, ключ создаёт плата ([firmware/](firmware/README.md))
+- [x] Замеры на двух платах ESP32-S3: подключение, обновление сертификата, память
 - [x] Ключ устройства в TPM (swtpm): украденный файл ключа бесполезен
 - [x] Аттестация TPM при первом выпуске и при каждом обновлении сертификата, в Compose и в Kubernetes
 

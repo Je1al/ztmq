@@ -53,7 +53,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s resilience demo ca emulator esp32 test-esp32 tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s bench-esp32 resilience demo ca emulator esp32 test-esp32 tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -129,7 +129,19 @@ esp32: ca ## Настроить плату ESP32: make esp32 ID=esp32-001 PORT=/
 	  --sign "$(LAN_COMPOSE) run --rm -T issuer --csr device {id}" \
 	  --enroll "$(LAN_COMPOSE) exec -T identity /identity-service enroll$(if $(filter 1,$(RESTORE)), --restore)"
 
+# Платы уже настроены (make esp32), подключены кабелем и на связи с брокером (make up LAN=1). Около
+# 4,5 минуты: чаще перезапускать платы нельзя, модель доверия примет это за перехват сессии.
+ESP32_RESULT := docs/measurements/esp32
+bench-esp32: ca ## Замерить платы: make bench-esp32 BOARDS="esp32-001=/dev/cu... esp32-002=/dev/cu..."
+	@[ -n "$(BOARDS)" ] || { echo 'Укажи платы: make bench-esp32 BOARDS="esp32-001=/dev/cu.usbmodem..." (ls /dev/cu.*)' >&2; exit 2; }
+	@$(LAN_COMPOSE) up -d --no-recreate --wait identity
+	@$(ESP32_PYTHON) firmware/measure.py run $(BOARDS:%=--board %) $(BENCH_ARGS) \
+	  --sign "$(LAN_COMPOSE) --progress quiet run --rm -T -e CERT_NOT_BEFORE={not_before} -e CERT_LIFETIME={lifetime} issuer --csr device {id}" \
+	  --enroll "$(LAN_COMPOSE) exec -T identity /identity-service enroll --restore" --out $(ESP32_RESULT)-raw.json
+	@$(ESP32_PYTHON) firmware/measure.py report < $(ESP32_RESULT)-raw.json > $(ESP32_RESULT).md
+
 test-esp32: ca ## Проверить провижининг ESP32 на подставной плате, без железа
+	@$(ESP32_PYTHON) firmware/test_measure.py
 	@$(COMPOSE) up -d --no-recreate --wait identity
 	@$(ESP32_PYTHON) firmware/test_provision.py
 
