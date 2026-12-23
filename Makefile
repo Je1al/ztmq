@@ -53,7 +53,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s demo ca emulator esp32 test-esp32 tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s resilience demo ca emulator esp32 test-esp32 tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -388,7 +388,14 @@ bench-k8s: up k8s-up ## Сравнить скорость в Docker Compose и K
 	bash deploy/k8s/bench/run.sh $(BENCH_ARGS) > docs/measurements/k8s-raw.json
 	docker run --rm -i ztmq-emulator bench_report.py < docs/measurements/k8s-raw.json > docs/measurements/k8s.md
 
+# Ничего не запускает: читает журналы CI, где кластер ломали при каждом коммите. Нужен gh.
+RESILIENCE := docs/measurements/resilience
+resilience: ## Собрать из журналов CI перерывы при авариях и время доставки политики
+	@python3 deploy/k8s/bench/resilience.py collect $(RESILIENCE)-raw.json
+	@python3 deploy/k8s/bench/resilience.py report $(RESILIENCE)-raw.json > $(RESILIENCE).md
+
 test-k8s: ## Проверить кластер: запреты, CA, удостоверения SPIFFE и всю систему
+	@python3 deploy/k8s/bench/test_resilience.py
 	@bash deploy/k8s/tests/test-cluster.sh
 	@bash deploy/k8s/tests/test-pki.sh
 	@bash deploy/k8s/tests/test-spire.sh
