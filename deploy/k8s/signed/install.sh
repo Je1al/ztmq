@@ -12,11 +12,12 @@ kubectl kustomize kyverno | apply
 k -n kyverno rollout status deployment/kyverno-admission-controller --timeout=600s
 kubectl kustomize policy | apply
 k wait --for=jsonpath='{.status.conditionStatus.ready}'=true imagevalidatingpolicy/signed-images --timeout=120s
-# После обычного режима остаётся под из неподписанных образов. Kyverno не даст его даже исправить,
-# поэтому убираем. Доверие и реестр лежат на томах и сохраняются.
-if [ "$(k get namespace ztmq --ignore-not-found -o jsonpath='{.metadata.labels.ztmq/images}')" != signed ]; then
-  k -n ztmq delete statefulset broker --ignore-not-found
-fi
+# После обычного режима остаются поды из локальных образов (ztmq-<имя>:<тег>). Kyverno не даст их даже
+# исправить, поэтому убираем. Доверие и реестр лежат на томах и сохраняются.
+for name in broker identity; do
+  images=$(k -n ztmq get statefulset "$name" --ignore-not-found -o jsonpath='{.spec.template.spec.containers[*].image}')
+  case " $images" in *" ztmq-"*) k -n ztmq delete statefulset "$name" ;; esac
+done
 kubectl kustomize --load-restrictor LoadRestrictionsNone namespaces | apply
 kubectl kustomize flux | apply
 for name in source-controller kustomize-controller; do

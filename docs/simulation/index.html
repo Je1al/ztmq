@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Симуляция ZTMQ</title>
+<!-- Открывается двойным щелчком, без сервера и интернета. Шрифт из сети, без неё берётся системный. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a2540;--deep:#071b30;--line:#24476c;--ink:#fff;--soft:#b9cde0;--sky:#8fd3ff;--pink:#ff5c8a;--led:#5dffa0}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Hanken Grotesk",system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;overflow-x:clip}
+header{display:flex;align-items:center;gap:8px 24px;flex-wrap:wrap;padding:12px 24px;background:var(--deep)}
+h1{font-weight:600;font-size:20px;margin:0}
+header p{margin:0;color:var(--soft);font-size:15px;flex:1 1 240px}
+button{font:inherit;color:var(--ink);background:none;border:1px solid var(--line);border-radius:8px;min-height:40px;padding:6px 14px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--sky)}
+button:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.switch{display:flex}
+.switch button{border-radius:0;color:var(--soft)}
+.switch button:first-child{border-radius:8px 0 0 8px}
+.switch button:last-child{border-radius:0 8px 8px 0;border-left:0}
+.switch [aria-pressed=true]{background:var(--sky);border-color:var(--sky);color:var(--deep);font-weight:600}
+#wrap{overflow:auto hidden;display:grid;place-items:center}
+#stage{position:relative;aspect-ratio:1600/720;height:100%;max-width:100%;min-width:860px;max-height:100%}
+#stage svg,#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
+#stage canvas{pointer-events:none}
+svg text{font-family:inherit;fill:var(--ink)}
+.caption{padding:4px 24px 14px;text-align:center;min-height:98px}
+#say{font-size:clamp(20px,2.3vw,32px);font-weight:600;line-height:1.2;margin:0;text-wrap:balance}
+#note{font-size:clamp(15px,1.35vw,19px);color:var(--soft);margin:6px 0 0}
+footer{background:var(--deep);padding:12px 24px;display:grid;gap:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row span{color:var(--soft);font-size:14px;margin-right:6px}
+#scenes button[aria-current=true]{border-color:var(--sky);background:#123a60}
+#all{background:var(--sky);border-color:var(--sky);color:var(--deep);font-weight:600}
+.about{color:var(--soft);font-size:13px;margin:0}
+.about a{color:var(--sky)}
+/* Запись видео: только сцена, подпись и пометка, что это не съёмка */
+.record header,.record footer{display:none}
+.record body{grid-template-rows:minmax(0,1fr) auto}
+.record .caption{min-height:128px;padding-bottom:26px}
+.record body::after{content:"симуляция";position:fixed;right:20px;bottom:14px;color:var(--soft);font-size:16px}
+/* Во весь экран на защите: кнопки прячутся, остаётся клавиатура */
+:fullscreen footer,:fullscreen header{display:none}
+/* Телефон: сцена своей высоты и прокручивается вбок, страница вниз */
+@media(max-width:760px){html,body{height:auto}body{display:block}#wrap{display:block}#stage{height:400px;width:889px;max-width:none}header,footer,.caption{padding-inline:16px}}
+@media(max-height:760px){footer{padding-block:8px;gap:6px}.caption{min-height:84px;padding-bottom:8px}.about{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>ZTMQ</h1>
+  <p>Симуляция: каждое сообщение устройства проверяется у брокера</p>
+  <div class="switch" role="group" aria-label="Какая защита работает">
+    <button id="mode-acl" aria-pressed="false">Обычная защита</button><button id="mode-zt" aria-pressed="true">ZTMQ</button>
+  </div>
+</header>
+<div id="wrap"><div id="stage"></div></div>
+<div class="caption" aria-live="polite"><p id="say"></p><p id="note"></p></div>
+<footer>
+  <div class="row" id="scenes"><button id="all">Показать всё</button></div>
+  <div class="row" id="actions"><span>Попробовать самому</span></div>
+  <p class="about">Правила доверия, политики и реестра те же, что в системе, это проверяет <code>make test-simulation</code>. Путь
+  сообщений замедлен, чтобы его было видно. Клавиши: 1–7 сценарии, → дальше, пробел пауза, F во весь экран.
+  Записи настоящей системы: <a href="../demo.md">docs/demo.md</a>.</p>
+</footer>
+<script src="model.js"></script>
+<script src="scene.js"></script>
+<script src="scenarios.js"></script>
+</body>
+</html>

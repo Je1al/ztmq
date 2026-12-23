@@ -1,0 +1,25 @@
+[
+  {"name": "обычная работа: обучение, затем рост доверия", "steps": [
+    {"kind": "publish", "size": 58, "count": 150, "every_ms": 2000, "score": 70},
+    {"kind": "publish", "size": 58, "count": 50, "every_ms": 2000, "score": 79},
+    {"kind": "publish", "size": 58, "count": 200, "every_ms": 2000, "score": 100}]},
+  {"name": "флуд 100 сообщений в секунду у выученного устройства", "steps": [
+    {"kind": "publish", "size": 58, "count": 400, "every_ms": 2000, "score": 100},
+    {"kind": "publish", "size": 58, "count": 14, "every_ms": 10, "score": 100},
+    {"kind": "publish", "size": 58, "count": 20, "every_ms": 10, "score": 90},
+    {"kind": "publish", "size": 58, "count": 50, "every_ms": 10, "score": 25},
+    {"kind": "publish", "size": 58, "count": 900, "every_ms": 10, "score": 25},
+    {"kind": "publish", "size": 58, "count": 20, "every_ms": 2000, "score": 28}]},
+  {"name": "флуд новичка", "steps": [
+    {"kind": "publish", "size": 58, "count": 2000, "every_ms": 1, "score": 0}]},
+  {"name": "чужие топики, лишние подключения и большие сообщения", "steps": [
+    {"kind": "publish", "size": 58, "count": 400, "every_ms": 2000, "score": 100},
+    {"kind": "violation", "size": 0, "count": 1, "every_ms": 500, "score": 90},
+    {"kind": "connect", "size": 0, "count": 4, "every_ms": 1000, "score": 70},
+    {"kind": "publish", "size": 900, "count": 1, "every_ms": 1000, "score": 25},
+    {"kind": "violation", "size": 0, "count": 9, "every_ms": 100, "score": 0}]},
+  {"name": "двойник: перехваты сессии раз в 7 секунд", "steps": [
+    {"kind": "publish", "size": 58, "count": 400, "every_ms": 2000, "score": 100},
+    {"kind": "takeover", "size": 0, "count": 3, "every_ms": 7000, "score": 100},
+    {"kind": "takeover", "size": 0, "count": 5, "every_ms": 7000, "score": 50}]}
+]

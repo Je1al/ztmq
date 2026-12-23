@@ -62,7 +62,7 @@ SCENES = {
         ("run", "demo steal device-002"),
         ("say", "Сертификат уже обновлён, а хозяин приходит со старым: значит, ключ есть у двоих.\n"
                 "Система отзывает устройство целиком, вор тоже теряет доступ"),
-        ("run", "make registry | grep -E 'КЛИЕНТ|device-002'"),
+        ("run", "make registry | grep device-002 | tr -s ' ' | fold -s -w 96"),
         ("say", "Администратор выдаёт устройству новый ключ"),
         ("run", "make reissue ID=device-002"),
         ("pause", 2),
