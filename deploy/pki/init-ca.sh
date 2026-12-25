@@ -17,7 +17,10 @@ create_ca() {
   new_password > /offline/root-password
   new_password > /issuer/services-password
 
+  # Кривую задаём явно: с версии 0.31 step по умолчанию берёт P-384. Весь проект и все замеры
+  # рассчитаны на P-256, как и CA в Kubernetes (решение 105).
   step ca init \
+    --kty EC --crv P-256 \
     --deployment-type standalone \
     --name "ZTMQ" \
     --dns step-ca \

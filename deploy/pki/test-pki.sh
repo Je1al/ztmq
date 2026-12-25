@@ -72,6 +72,10 @@ check "не годится для клиента"             has_no "$b/tls.crt
 check "ключ подходит к сертификату"        key_matches "$b"
 check "ключ доступен только владельцу"     key_private "$b"
 
+echo "Ключи CA"
+check "корневой ключ P-256"                has "$root" "Curve: P-256"
+check "промежуточный подписывает им же"    has "$d/tls.crt" "Signature Algorithm: ECDSA-SHA256"
+
 echo "Сертификат устройства $device"
 check "цепочка ведёт к корневому CA"       step certificate verify "$d/tls.crt" --roots "$root"
 check "имя устройства и роль device"       subject_is "$d/tls.crt" "$device" device

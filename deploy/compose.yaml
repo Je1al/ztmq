@@ -1,9 +1,9 @@
 name: ztmq
 
 # Один образ на все роли PKI: в нём есть и сервер step-ca, и клиент step.
-x-step-image: &step-image smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a5474c398326f41bd199f0842093e52cf4182bc8270
+x-step-image: &step-image smallstep/step-ca:0.31.0@sha256:6ff9152b060fda4002b866be24f483d2ec306e73ddcf5be7a6b0dea0c4da296a
 x-mosquitto-image: &mosquitto-image eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
-x-opa-image: &opa-image openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3
+x-opa-image: &opa-image openpolicyagent/opa:1.23.3-static@sha256:897ef5d4b6620fdefbf24cc2bcb82d1fddc66d0f89235f4ca723710b722323a2
 
 # Журнал каждого сервиса занимает не больше 50 МБ, старое удаляется. Без предела его размером
 # управлял бы тот, кто шлёт брокеру запрещённые сообщения.
