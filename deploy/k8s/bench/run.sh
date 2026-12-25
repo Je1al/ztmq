@@ -16,8 +16,8 @@ export CLUSTER_NODE
 restore() {
   kubectl kustomize --load-restrictor LoadRestrictionsNone k8s/bench | k delete --ignore-not-found -f - >&2
   compose rm -sf bench-mtls >&2
-  # Настоящий trust-сервис возвращаем в любом случае, даже если замер сорвался.
-  docker compose --progress quiet -f compose.yaml up -d --wait trust >&2
+  # Настоящие trust-сервис и брокер возвращаем в любом случае, даже если замер сорвался.
+  docker compose --progress quiet -f compose.yaml up -d --wait trust mosquitto >&2
 }
 trap restore EXIT
 
@@ -26,7 +26,7 @@ ids=$(printf 'bench-%03d ' $(seq 1 50))
   # shellcheck disable=SC2086 # имена разделены пробелами
   compose run --rm -T --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh $ids < /dev/null
   for id in $ids; do cat "certs/bench/$id/tls.crt"; done | compose exec -T identity /identity-service enroll
-  compose up -d --wait bench-mtls trust
+  compose up -d --wait bench-mtls trust mosquitto
 
   bash k8s/deploy.sh deploy/k8s/bench
   k -n ztmq rollout status statefulset/broker-bench --timeout=300s

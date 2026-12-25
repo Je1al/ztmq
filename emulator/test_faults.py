@@ -208,7 +208,7 @@ class ConnectionFaultTest(unittest.TestCase):
 class TrustFaultTest(unittest.TestCase):
     """OPA исправна, а trust-сервис нет. Брокер не должен ни ждать его, ни отказывать."""
 
-    MESSAGES = 2000
+    MESSAGES = 300  # вдвое больше этого и подключение укладываются в предел одного устройства
 
     def setUp(self):
         opa = FakeOpa(SOCKET)

@@ -53,7 +53,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-simulation test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s bench-esp32 resilience demo simulation-video ca emulator esp32 test-esp32 tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-policy test-simulation test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-flood bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s bench-esp32 resilience demo simulation-video ca emulator esp32 test-esp32 tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -274,13 +274,25 @@ bench: up ## Измерить цену проверки доступа, резу
 	@cat deploy/certs/bench/bench-*/tls.crt | $(ENROLL)
 	$(COMPOSE_BENCH) up -d --wait bench-mtls bench-acl
 	@mkdir -p docs/measurements
-	$(COMPOSE_BENCH) up -d --wait trust
-	@# Настоящий trust-сервис возвращаем в любом случае, даже если замер сорвался.
+	$(COMPOSE_BENCH) up -d --wait trust mosquitto
+	@# Настоящие trust-сервис и брокер возвращаем в любом случае, даже если замер сорвался.
 	$(COMPOSE_BENCH) run --rm -T access-check bench.py > docs/measurements/authz-raw.json; code=$$?; \
 	  $(COMPOSE) exec -T trust /trust-service status | tail -1; \
-	  $(COMPOSE) up -d --wait trust; exit $$code
+	  $(COMPOSE) up -d --wait trust mosquitto; exit $$code
 	$(COMPOSE_BENCH) rm -sf bench-mtls bench-acl
 	$(COMPOSE) run --rm -T emulator bench_report.py < docs/measurements/authz-raw.json > docs/measurements/authz.md
+
+# Доверие устройств из замера после него сбрасывается.
+bench-flood: up ## Измерить, как флуд мешает соседям, около 4 минут
+	$(COMPOSE) build emulator
+	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/issue-bench-certs.sh $$(docker run --rm ztmq-emulator flood_bench.py ids)
+	@cat deploy/certs/bench/flood-*/tls.crt | $(ENROLL)
+	$(COMPOSE) run --rm -T trust-check flood_bench.py limit > docs/measurements/flood-raw.json
+	@# Тот же брокер, но предел поднят. Обычный возвращаем в любом случае.
+	$(COMPOSE_BENCH) up -d --wait mosquitto
+	$(COMPOSE) run --rm -T trust-check flood_bench.py open >> docs/measurements/flood-raw.json; code=$$?; \
+	  $(COMPOSE) up -d --wait mosquitto; exit $$code
+	docker run --rm -i ztmq-emulator flood_bench.py report < docs/measurements/flood-raw.json > docs/measurements/flood.md
 
 # Около 20 минут: 13 на нашу систему (из них 11 устройства зарабатывают доверие) и по 2 на
 # брокеры для сравнения. Доверие остальных устройств не меняется.

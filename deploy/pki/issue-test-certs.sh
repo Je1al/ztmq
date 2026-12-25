@@ -40,7 +40,7 @@ for id in device-calm device-flood device-new device-scan device-shared device-t
     device-revoked device-replaced device-returned device-pushed device-recalled \
     device-renewing device-renew-bad device-renew-revoked \
     device-stolen device-stolen-late device-repeat device-rotating device-unplugged \
-    device-cut device-robbed device-quiet; do
+    device-cut device-robbed device-quiet device-flooder device-noisy; do
   short_lived "$id" "$id" "$later"
 done
 short_lived operator-revoked operator-revoked "$later" operators
@@ -50,6 +50,7 @@ short_lived device-replaced-new device-replaced "$later"
 short_lived device-returned-new device-returned "$later"
 short_lived device-pushed-new device-pushed "$later"
 short_lived device-stolen-new device-stolen "$later"
+short_lived device-flooder-new device-flooder "$later"
 short_lived device-unregistered device-unregistered "$later"
 
 # Уже истёкший сертификат CA тоже не выпустит, просто ждём.
@@ -62,7 +63,7 @@ short_lived expiring device-expiring "$expires_at"
 echo "$expires_at" > "$tmp/expiring/expires_at"
 
 cat "$tmp"/device-{calm,flood,new,scan,shared,twin,steady,revoked,replaced,returned,pushed,recalled}/tls.crt \
-  "$tmp"/device-{renewing,renew-bad,renew-revoked,stolen,stolen-late,repeat,rotating,unplugged,cut,robbed,quiet}/tls.crt \
+  "$tmp"/device-{renewing,renew-bad,renew-revoked,stolen,stolen-late,repeat,rotating,unplugged,cut,robbed,quiet,flooder,noisy}/tls.crt \
   "$tmp"/{operator-revoked,expiring}/tls.crt > "$tmp/enroll.pem"
 
 mkdir -p /certs/test

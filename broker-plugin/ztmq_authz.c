@@ -15,11 +15,17 @@
  * доставки, плагин возвращает ошибку, а не отказ. Тогда брокер не подтверждает публикацию
  * отправителю, и сообщение не пропадает молча, см. on_acl_check.
  *
+ * Спросить OPA стоит времени всего брокера, поэтому операций у каждого сертификата ограниченный
+ * запас, см. limits.c. Кто его исчерпал, того отключаем и какое-то время не впускаем.
+ *
  * Настройки в mosquitto.conf:
  *   plugin_opt_opa_socket   путь к Unix-сокету OPA (обязательно)
  *   plugin_opt_trust_socket путь к сокету trust-сервиса (обязательно)
  *   plugin_opt_timeout_ms   сколько ждать ответа, по умолчанию 200 мс
  *   plugin_opt_retry_ms     сколько не обращаться к OPA после таймаута, по умолчанию 1000 мс
+ *   plugin_opt_flood_rate   сколько операций в секунду разрешено постоянно, по умолчанию 20
+ *   plugin_opt_flood_burst  сколько операций разрешено подряд, по умолчанию 1000
+ *   plugin_opt_flood_pause_ms  на сколько отключать того, кто превысил, по умолчанию 60000 мс
  *
  * Брокер работает в одном потоке, поэтому общее состояние ниже не требует блокировок.
  */
@@ -37,6 +43,7 @@
 #include <openssl/x509.h>
 
 #include "events.h"
+#include "limits.h"
 
 #define LOG_PREFIX "ztmq-authz: "
 #define OPA_URL "http://opa/v1/data/ztmq/authz/decision"
@@ -45,6 +52,18 @@
 #define MAX_TIMEOUT_MS 5000
 #define DEFAULT_RETRY_MS 1000
 #define MAX_RETRY_MS 60000
+
+/* Почему такие числа: решение 104. */
+#define DEFAULT_FLOOD_RATE 20
+#define DEFAULT_FLOOD_BURST 1000
+#define DEFAULT_FLOOD_PAUSE_MS 60000
+#define MAX_FLOOD_RATE 1000000
+#define MIN_FLOOD_BURST 100 /* меньше нельзя: не хватило бы и на несколько подключений */
+#define MAX_FLOOD_BURST 1000000
+#define MAX_FLOOD_PAUSE_MS 3600000
+
+/* Подключение дороже сообщения: кроме вопроса к OPA брокер ещё проверяет подписи TLS. */
+#define CONNECT_COST 10
 
 /* Решение OPA занимает около 60 байт. Больше этого не читаем. */
 #define MAX_RESPONSE 4096
@@ -330,6 +349,21 @@ static void log_outcome(enum outcome outcome, const char *id, const char *action
 }
 
 /*
+ * Списывает операции с запаса клиента. false, если запас кончился: тогда OPA не спрашиваем.
+ * В лог попадает только начало паузы: строка на каждую операцию забила бы диск.
+ */
+static bool within_limit(const struct identity *identity, int operations)
+{
+	enum limit limit = limits_spend(identity->serial, operations);
+
+	if (limit == LIMIT_EXCEEDED) {
+		mosquitto_log_printf(MOSQ_LOG_WARNING, LOG_PREFIX "flood client=%s cert=%s disconnected and paused",
+				identity->name, identity->serial);
+	}
+	return limit == LIMIT_OK;
+}
+
+/*
  * Клиент хочет подключиться. Второе подключение с тем же именем вытесняет первое, поэтому имя
  * должно быть настоящим, а отказ должен прийти раньше вытеснения. Брокер вызывает нас как раз
  * до него (решение 099).
@@ -367,6 +401,14 @@ static int on_basic_auth(int event, void *event_data, void *userdata)
 		return MOSQ_ERR_AUTH;
 	}
 
+	/*
+	 * Код говорит клиенту, что дело не в сертификате: надо подождать и попробовать снова. Своей
+	 * строки в лог не пишем: брокер сам записывает, кого и с этим кодом он не впустил.
+	 */
+	if (!within_limit(&identity, CONNECT_COST)) {
+		return MOSQ_ERR_CONNECTION_RATE_EXCEEDED;
+	}
+
 	const char *reason = "-";
 	cJSON *answer = NULL;
 	enum outcome outcome = decide(&identity, "connect", NULL, &answer, &reason);
@@ -397,6 +439,15 @@ static int on_acl_check(int event, void *event_data, void *userdata)
 	struct identity identity;
 	bool known = read_identity(operation->client, &identity);
 	const char *id = known ? identity.name : "-";
+
+	/*
+	 * Доставка сообщения - не действие получателя, за неё он не платит. На любую ошибку, кроме
+	 * отказа, Mosquitto закрывает соединение сразу, не разбирая то, что уже прочитал. Это важно:
+	 * в одном блоке TLS помещаются сотни мелких сообщений, и остальные клиенты ждали бы их всех.
+	 */
+	if (known && operation->access != MOSQ_ACL_READ && !within_limit(&identity, 1)) {
+		return MOSQ_ERR_QUOTA_EXCEEDED;
+	}
 
 	enum outcome outcome = decide(known ? &identity : NULL, action, operation->topic, &answer, &reason);
 	log_outcome(outcome, id, action, operation->topic, reason);
@@ -496,14 +547,14 @@ static void http_close(void)
 	http_headers = NULL;
 }
 
-/* Читает число миллисекунд от 1 до max. Ноль нельзя: для libcurl он значит «ждать вечно». */
-static bool read_ms(const struct mosquitto_opt *option, long max, long *value)
+/* Читает число от min до max. Время ожидания не бывает нулевым: для libcurl это «ждать вечно». */
+static bool read_number(const struct mosquitto_opt *option, long min, long max, long *value)
 {
 	char *end;
 
 	*value = strtol(option->value, &end, 10);
-	if (end == option->value || *end != '\0' || *value < 1 || *value > max) {
-		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "%s must be 1..%ld", option->key, max);
+	if (end == option->value || *end != '\0' || *value < min || *value > max) {
+		mosquitto_log_printf(MOSQ_LOG_ERR, LOG_PREFIX "%s must be %ld..%ld", option->key, min, max);
 		return false;
 	}
 	return true;
@@ -517,6 +568,9 @@ static bool read_options(const struct mosquitto_opt *options, int count,
 	*trust_path = NULL;
 	*timeout_ms = DEFAULT_TIMEOUT_MS;
 	long retry = DEFAULT_RETRY_MS;
+	long rate = DEFAULT_FLOOD_RATE;
+	long burst = DEFAULT_FLOOD_BURST;
+	long pause = DEFAULT_FLOOD_PAUSE_MS;
 
 	for (int i = 0; i < count; i++) {
 		if (strcmp(options[i].key, "opa_socket") == 0) {
@@ -524,11 +578,23 @@ static bool read_options(const struct mosquitto_opt *options, int count,
 		} else if (strcmp(options[i].key, "trust_socket") == 0) {
 			*trust_path = options[i].value;
 		} else if (strcmp(options[i].key, "timeout_ms") == 0) {
-			if (!read_ms(&options[i], MAX_TIMEOUT_MS, timeout_ms)) {
+			if (!read_number(&options[i], 1, MAX_TIMEOUT_MS, timeout_ms)) {
 				return false;
 			}
 		} else if (strcmp(options[i].key, "retry_ms") == 0) {
-			if (!read_ms(&options[i], MAX_RETRY_MS, &retry)) {
+			if (!read_number(&options[i], 1, MAX_RETRY_MS, &retry)) {
+				return false;
+			}
+		} else if (strcmp(options[i].key, "flood_rate") == 0) {
+			if (!read_number(&options[i], 1, MAX_FLOOD_RATE, &rate)) {
+				return false;
+			}
+		} else if (strcmp(options[i].key, "flood_burst") == 0) {
+			if (!read_number(&options[i], MIN_FLOOD_BURST, MAX_FLOOD_BURST, &burst)) {
+				return false;
+			}
+		} else if (strcmp(options[i].key, "flood_pause_ms") == 0) {
+			if (!read_number(&options[i], 1, MAX_FLOOD_PAUSE_MS, &pause)) {
 				return false;
 			}
 		} else {
@@ -541,6 +607,9 @@ static bool read_options(const struct mosquitto_opt *options, int count,
 		return false;
 	}
 	retry_ms = retry;
+	limits_open(rate, burst, pause);
+	mosquitto_log_printf(MOSQ_LOG_NOTICE, LOG_PREFIX "flood limit %ld operations, then %ld per second, pause %ld ms",
+			burst, rate, pause);
 	return true;
 }
 
@@ -606,5 +675,6 @@ int mosquitto_plugin_cleanup(void *userdata, struct mosquitto_opt *options, int 
 	mosquitto_callback_unregister(plugin_id, MOSQ_EVT_DISCONNECT, on_disconnect, NULL);
 	http_close();
 	events_close();
+	limits_close();
 	return rc;
 }

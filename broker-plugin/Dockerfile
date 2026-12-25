@@ -16,7 +16,7 @@ RUN gcc -std=c11 -O2 -Wall -Wextra -Wpedantic -Wformat=2 -Wconversion -Werror \
     -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIC -shared \
     -Wl,-z,relro,-z,now -Wl,-z,noexecstack \
     -isystem /tmp/mosquitto-2.1.4/include \
-    ztmq_authz.c events.c -o ztmq_authz.so \
+    ztmq_authz.c events.c limits.c -o ztmq_authz.so \
     -lcurl -lcjson -lcrypto
 
 FROM eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4

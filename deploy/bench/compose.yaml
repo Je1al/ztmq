@@ -11,6 +11,16 @@ services:
       - fault-socket:/run/opa
       - bench-trust-state:/var/lib/trust
 
+  # Замер ищет предел брокера, а предел одного устройства помешал бы ему до него дойти.
+  # Сама проверка предела остаётся, поэтому её цена в замер входит. С этим же брокером
+  # make bench-flood сравнивает обычный.
+  mosquitto:
+    tmpfs: [/tmp]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - sed 's/^plugin_opt_flood_rate .*/plugin_opt_flood_rate 1000000/' /etc/ztmq/mosquitto.conf > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
+
   bench-mtls:
     extends: &broker
       file: compose.yaml

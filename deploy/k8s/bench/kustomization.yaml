@@ -106,6 +106,13 @@ patches:
                     drop: [ALL]
                 volumeMounts:
                   - {name: opa-socket, mountPath: /run/opa}
+              - name: mosquitto # предел одного устройства не дал бы измерить предел брокера
+                command:
+                  - sh
+                  - -c
+                  - sed 's/^plugin_opt_flood_rate .*/plugin_opt_flood_rate 1000000/' /etc/ztmq/mosquitto.conf > /tmp/mosquitto.conf && exec mosquitto -c /tmp/mosquitto.conf
+                volumeMounts:
+                  - {name: mosquitto-tmp, mountPath: /tmp, subPath: ztmq}
               - name: mosquitto-mtls # тот же брокер без плагина, для сравнения
                 image: ztmq-broker:dev
                 command:

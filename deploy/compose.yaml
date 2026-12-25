@@ -5,6 +5,11 @@ x-step-image: &step-image smallstep/step-ca:0.30.2@sha256:a2b17872915c193259b75a
 x-mosquitto-image: &mosquitto-image eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
 x-opa-image: &opa-image openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3
 
+# Журнал каждого сервиса занимает не больше 50 МБ, старое удаляется. Без предела его размером
+# управлял бы тот, кто шлёт брокеру запрещённые сообщения.
+x-logging: &logging
+  options: {max-size: 10m, max-file: "5"}
+
 services:
   # Одноразовая задача: при первом запуске создаёт CA, при следующих ничего не делает.
   ca-init:
@@ -34,6 +39,7 @@ services:
     entrypoint: ["/usr/local/bin/step-ca"]
     command: ["--password-file", "/home/step/secrets/password", "/home/step/config/ca.json"]
     restart: unless-stopped
+    logging: *logging
     healthcheck:
       interval: 5s
       timeout: 5s
@@ -74,6 +80,7 @@ services:
     entrypoint: ["/bin/bash", "/pki/rotate-servers.sh"]
     command: []
     restart: unless-stopped
+    logging: *logging
     read_only: true
     tmpfs: [/tmp, /home/step]
     cap_drop: [ALL]
@@ -119,6 +126,7 @@ services:
       - --ignore=*_test.rego
       - /policies
     restart: unless-stopped
+    logging: *logging
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -146,6 +154,7 @@ services:
     sysctls:
       net.unix.max_dgram_qlen: 1024 # очередь событий, по умолчанию всего 10
     restart: unless-stopped
+    logging: *logging
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -175,6 +184,7 @@ services:
       step-ca:
         condition: service_healthy
     restart: unless-stopped
+    logging: *logging
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -209,6 +219,7 @@ services:
     entrypoint: ["/bin/sh", "/etc/ztmq/run.sh"]
     command: []
     restart: unless-stopped
+    logging: *logging
     read_only: true
     tmpfs: [/mosquitto/data, /mosquitto/log] # иначе образ создаёт безымянные тома при каждом запуске
     cap_drop: [ALL]
@@ -252,7 +263,7 @@ services:
   identity-check:
     extends: emulator
     profiles: [tools]
-    command: ["-m", "unittest", "-v", "test_revocation", "test_renewal", "test_theft"]
+    command: ["-m", "unittest", "-v", "test_revocation", "test_renewal", "test_theft", "test_flood"]
     tmpfs: [/tmp] # сюда тесты кладут новые ключи
     volumes:
       - identity-socket:/run/identity
