@@ -15,6 +15,7 @@ OPA, trust-сервис и identity-сервис. Кластер Kubernetes оп
 | `make certs DEVICES="device-001 sensor-7"` | То же для своего списка устройств |
 | `make test` | Проверяет политику, запускает всё и проверяет PKI, брокер и доступ устройств |
 | `make test-policy` | Проверяет только политику OPA |
+| `make test-images` | Проверяет, что версия каждого образа во всех файлах одна |
 | `make experiment` | Эксперимент с атаками, около 20 минут |
 | `make bench` | Измеряет цену проверки доступа, около 12 минут |
 | `make bench-flood` | Измеряет, как флуд одних устройств мешает другим, около 4 минут |
@@ -101,6 +102,31 @@ flowchart TD
 
 Шаблоны из [pki/templates/](pki/templates/) попадают в CA при его запуске. После правки
 нужен `make up`: он заметит изменения и перезапустит CA.
+
+## Обновления
+
+Раз в месяц Dependabot открывает запросы на слияние с новыми версиями образов, действий GitHub и библиотек
+Python: [.github/dependabot.yml](../.github/dependabot.yml). CI проверяет запрос так же, как любой другой, из него
+ничего не публикуется. Сливает человек.
+
+Если в запросе не прошла `make test-images`, она пишет, какой файл отстал. Чаще всего это список разрешённых
+образов без подписи (OPA и SPIRE), [signed-images.yaml](k8s/signed/policy/signed-images.yaml): Dependabot его не
+меняет. Заберите ветку запроса (`gh pr checkout <номер>`), впишите туда новую версию и контрольную сумму из
+соседнего файла, закоммитьте и отправьте: проверки пройдут заново.
+
+После слияния новой OPA или SPIRE обновите и работающий кластер: `make k8s-up IMAGES=signed`.
+
+Чего Dependabot не видит, то проверяйте сами:
+
+| Что | Где записано |
+|---|---|
+| Исходники Mosquitto для сборки плагина | [broker-plugin/Dockerfile](../broker-plugin/Dockerfile) |
+| Calico, Kyverno, Flux, описания объектов SPIFFE | [Makefile](../Makefile) |
+| k3d, flux, cosign, buildkit, PlatformIO | [ci.yml](../.github/workflows/ci.yml) |
+| ESP-IDF и библиотеки прошивки | [platformio.ini](../firmware/platformio.ini), [idf_component.yml](../firmware/src/idf_component.yml) |
+| Новый выпуск Kubernetes (1.35 → 1.36) | [cluster.yaml](k8s/cluster.yaml), исправления к 1.35 Dependabot предложит |
+
+Версия k3s меняется только у нового кластера: `make k8s-delete` (удалит и его данные), потом `make k8s-up`.
 
 ## Сброс PKI
 

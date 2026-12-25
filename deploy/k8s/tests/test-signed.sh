@@ -23,7 +23,7 @@ k -n kyverno rollout status deployment/kyverno-admission-controller --timeout=12
 k create namespace $free > /dev/null
 k label namespace $free ztmq/images=signed > /dev/null
 
-stepca=$(sed -n 's/.*image: .*\(smallstep.*\)/\1/p' ../pki/step-ca.yaml)
+stepca=$(sed -n '/image: smallstep/{s/.*image: //p;q;}' ../pki/step-ca.yaml)
 opa=$(sed -n 's/.*image: \(openpolicyagent.*\)/\1/p' ../system/broker.yaml)
 alpine=$(sed -n 's/.*image: \(alpine.*\)/\1/p' probe.yaml)
 run() { k -n $free run "$1" --image="$2" --restart=Never "${@:3}" --command -- sleep 600; }

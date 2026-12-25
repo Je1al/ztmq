@@ -66,7 +66,7 @@ spec:
         # администратора (JWK) добавляется открытый ключ, а к провижинерам сервисов (X5C) корень
         # SPIFFE: по нему CA проверяет удостоверения сервисов (решение 085).
         - name: add-keys
-          image: &image smallstep/step-ca:0.31.0@sha256:6ff9152b060fda4002b866be24f483d2ec306e73ddcf5be7a6b0dea0c4da296a
+          image: smallstep/step-ca:0.31.0@sha256:6ff9152b060fda4002b866be24f483d2ec306e73ddcf5be7a6b0dea0c4da296a
           command: [sh, -c]
           args:
             - >-
@@ -86,7 +86,7 @@ spec:
             - {name: spiffe-root, mountPath: /spiffe}
       containers:
         - name: step-ca
-          image: *image
+          image: smallstep/step-ca:0.31.0@sha256:6ff9152b060fda4002b866be24f483d2ec306e73ddcf5be7a6b0dea0c4da296a
           command: [step-ca, --password-file, /secrets/password, /config/ca.json]
           securityContext:
             <<: *limits

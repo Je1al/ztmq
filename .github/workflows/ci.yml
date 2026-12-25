@@ -3,6 +3,7 @@ name: CI
 
 on:
   push:
+    branches-ignore: ['dependabot/**'] # их проверяет pull request, второй раз не нужно
   pull_request:
 
 # Проверкам достаточно читать код.
@@ -24,6 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: make test-images
       - run: make test-policy
 
   integration:

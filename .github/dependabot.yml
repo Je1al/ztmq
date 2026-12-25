@@ -1,0 +1,64 @@
+# Раз в месяц Dependabot ищет новые версии и открывает запросы на слияние. Сам он ничего не
+# сливает: запрос проходит проверки CI, а решает человек (решение 106).
+# Чего он не видит, перечислено в deploy/README.md, раздел «Обновления».
+version: 2
+
+multi-ecosystem-groups:
+  # Один и тот же образ записан и в Compose, и в Kubernetes, и версии должны совпадать
+  # (make test-images). Поэтому все образы обновляются одним запросом.
+  images:
+    schedule:
+      interval: monthly
+
+updates:
+  # Dockerfile и манифесты Kubernetes
+  - package-ecosystem: docker
+    multi-ecosystem-group: images
+    patterns: ['*']
+    directories:
+      - /broker-plugin
+      - /trust-service
+      - /identity-service
+      - /emulator
+      - /deploy/k8s
+      - /deploy/k8s/pki
+      - /deploy/k8s/system
+      - /deploy/k8s/spire
+      - /deploy/k8s/tests
+      - /deploy/demo/k8s
+    ignore:
+      - dependency-name: ztmq-* # собираем сами, в реестре их нет
+      # Новый выпуск Kubernetes это отдельная работа, а исправления к нынешнему нужны сразу.
+      - dependency-name: rancher/k3s
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: docker-compose
+    multi-ecosystem-group: images
+    patterns: ['*']
+    directory: /deploy
+    ignore:
+      - dependency-name: ztmq-*
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+      include: scope
+
+  - package-ecosystem: pip
+    directory: /emulator
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+      include: scope

@@ -53,7 +53,7 @@ export CONFIG_HASH := $(shell cat policies/*.rego deploy/broker/mosquitto.conf d
 export TRUST_WINDOW ?= 10s
 
 .DEFAULT_GOAL := help
-.PHONY: help up down certs test test-policy test-simulation test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-flood bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s bench-esp32 resilience demo simulation-video ca emulator esp32 test-esp32 tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
+.PHONY: help up down certs test test-images test-policy test-simulation test-trust test-identity test-faults test-restarts test-rotation test-outages trust-false-positives bench bench-flood bench-tpm experiment experiment-rotation k8s-up k8s-certs k8s-down k8s-delete test-k8s test-signed bench-k8s bench-esp32 resilience demo simulation-video ca emulator esp32 test-esp32 tpm-device tpm-device-compose tpm-device-k8s watch command trust trust-reset registry revoke reissue
 
 help: ## Показать список команд
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## /{printf "  make %-21s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -172,6 +172,9 @@ reissue: $(if $(filter compose,$(IN)),ca) ## Вернуть отозванног
 	@if [ $(KIND) = device ]; then $(TRUST) reset "$(ID)"; fi
 
 # Строгая проверка, единый формат, тесты и 100% покрытие. Docker нужен, брокер и CA нет.
+test-images: ## Проверить, что версии образов во всех файлах совпадают
+	@bash deploy/images/check-pins.sh
+
 test-policy: ## Проверить политику OPA
 	$(COMPOSE) run --rm policy-test check --strict /policies
 	$(COMPOSE) run --rm policy-test fmt --diff --fail /policies
@@ -238,7 +241,7 @@ test-restarts: ## Проверить перезапуски и аварии вс
 	@$(ENROLL) --restore < deploy/certs/test/enroll.pem
 	@bash deploy/test-restarts.sh
 
-test: test-policy test-trust test-identity test-simulation up test-faults ## Запустить всё и проверить: политика, сервисы, сбои, PKI, доступ, отзыв
+test: test-images test-policy test-trust test-identity test-simulation up test-faults ## Запустить всё и проверить: политика, сервисы, сбои, PKI, доступ, отзыв
 	@# Доверие хранится между запусками, а прошлые прогоны не должны влиять на результат.
 	$(COMPOSE) exec -T trust /trust-service reset $(DEVICES)
 	$(COMPOSE) run --rm --entrypoint /bin/bash issuer /pki/test-pki.sh $(firstword $(DEVICES))

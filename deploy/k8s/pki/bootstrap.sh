@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 offline=$(cd ../../.. && pwd)/deploy/secrets/k8s-ca
-image=$(sed -n 's/.*image: .*\(smallstep.*\)/\1/p' step-ca.yaml)
+image=$(sed -n '/image: smallstep/{s/.*image: //p;q;}' step-ca.yaml)
 
 k() { kubectl --context k3d-ztmq "$@"; }
 

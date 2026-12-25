@@ -11,7 +11,7 @@ if [ "$3" = --csr ]; then
 else
   file=$3 what=()
 fi
-image=$(sed -n 's/.*image: .*\(smallstep.*\)/\1/p' step-ca.yaml)
+image=$(sed -n '/image: smallstep/{s/.*image: //p;q;}' step-ca.yaml)
 folder=$(cd "$(dirname "$file")" && pwd)
 
 docker run --rm --network none --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
