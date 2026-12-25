@@ -26,6 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - run: make test-images
+      - run: make test-limits
       - run: make test-policy
 
   integration:

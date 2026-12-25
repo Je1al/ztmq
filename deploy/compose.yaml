@@ -14,12 +14,21 @@ x-opa: &opa
 x-logging: &logging
   options: {max-size: 10m, max-file: "5"}
 
+# Права контейнеров (решение 110). Каждый работает с файлами только для чтения (read_only), без прав
+# суперпользователя (cap_drop) и без возможности их получить (no-new-privileges). Что нужно сверх
+# этого, записано в cap_add с причиной. У сервисов, которые работают постоянно, есть предел памяти
+# и процессов: память такая же, как в Kubernetes. Проверяет это make test-limits.
 services:
   # Одноразовая задача: при первом запуске создаёт CA, при следующих ничего не делает.
   ca-init:
     <<: *step
     user: "0:0" # root нужен, чтобы раздать права на тома; контейнер сразу завершается
     network_mode: none
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER] # отдать файлы CA пользователю step, потом читать и менять их
+    security_opt: ["no-new-privileges:true"]
     entrypoint: ["/bin/bash", "/pki/init-ca.sh"]
     command: []
     healthcheck:
@@ -44,6 +53,14 @@ services:
     command: ["--password-file", "/home/step/secrets/password", "/home/step/config/ca.json"]
     restart: unless-stopped
     logging: *logging
+    read_only: true
+    cap_drop: [ALL]
+    # Программе оно не нужно, порт 9000. Но разрешение записано в её файл, и без него ядро
+    # отказывается её запускать.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 200
     healthcheck:
       interval: 5s
       timeout: 5s
@@ -62,6 +79,11 @@ services:
         condition: service_healthy
     entrypoint: ["/bin/bash", "/pki/issue-cert.sh"]
     command: []
+    read_only: true
+    tmpfs: [/tmp, /home/step]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER] # читать и менять файлы пользователя хоста, отдавать ему новые
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       disable: true
     environment:
@@ -88,8 +110,10 @@ services:
     read_only: true
     tmpfs: [/tmp, /home/step]
     cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER] # как у issuer
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 200
     healthcheck:
       # Обновление начинается после 66% срока. Если сертификат прожил 75%, два часа попыток
       # уже не удались, а в запасе ещё шесть часов.
@@ -134,6 +158,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 200
     healthcheck:
       test:
         - CMD
@@ -162,6 +188,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 200
     healthcheck:
       test: ["CMD", "/trust-service", "health"]
       interval: 5s
@@ -192,6 +220,8 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 200
     healthcheck:
       test: ["CMD", "/identity-service", "health"]
       interval: 5s
@@ -230,6 +260,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     ports:
       - "127.0.0.1:8883:8883" # только этот компьютер; для ESP32 откроем в локальную сеть
+    mem_limit: 256m
+    pids_limit: 200
     healthcheck:
       # 22B3 это 8883, 0A это LISTEN. Так проверка не засоряет лог оборванными TLS-сессиями.
       test: ["CMD-SHELL", "cat /proc/net/tcp /proc/net/tcp6 | grep -q ':22B3 .* 0A '"]
@@ -284,6 +316,10 @@ services:
     image: golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
     profiles: [tools]
     network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:exec"] # сюда Go собирает тесты и отсюда же их запускает
     working_dir: /src
     environment:
       DEVICES: ${TRUST_DEVICES:-}
@@ -328,6 +364,9 @@ services:
     image: eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
     profiles: [tools]
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     entrypoint: []
     command: ["true"]
     volumes:
@@ -383,6 +422,7 @@ services:
     network_mode: none
     read_only: true
     cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - ../policies:/policies:ro
 
