@@ -5,7 +5,7 @@ metadata:
   name: ztmq
 servers: 1
 agents: 0
-image: rancher/k3s:v1.35.5-k3s1@sha256:2074403abe1bded11ef3dde09d457e13be8e0b64c218b1c4f8269b4565cfbc65
+image: rancher/k3s:v1.35.12-k3s1@sha256:e3b28e9af06f7e25ca4a056d340ef52ca43d47f85b68455b723d72ef4e96a49a
 
 # Всё открыто только для этого компьютера. Порты не те, что у Docker Compose, поэтому обе
 # системы могут работать одновременно.
