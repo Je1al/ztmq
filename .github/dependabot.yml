@@ -9,6 +9,10 @@ multi-ecosystem-groups:
   images:
     schedule:
       interval: monthly
+    # У систем внутри группы этот параметр запрещён, GitHub отклоняет весь файл.
+    commit-message:
+      prefix: build
+      include: scope
 
 updates:
   # Dockerfile и манифесты Kubernetes
@@ -33,9 +37,6 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
-    commit-message:
-      prefix: build
-      include: scope
 
   - package-ecosystem: docker-compose
     multi-ecosystem-group: images
@@ -43,9 +44,6 @@ updates:
     directory: /deploy
     ignore:
       - dependency-name: ztmq-*
-    commit-message:
-      prefix: build
-      include: scope
 
   - package-ecosystem: github-actions
     directory: /
