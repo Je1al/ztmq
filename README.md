@@ -145,3 +145,9 @@ make emulator ID=device-tpm
 
 Закрытые ключи, сертификаты и пароли создаются локально и в репозиторий не попадают,
 см. [.gitignore](.gitignore).
+
+Кластер запускает только то, что CI подписал из ветки `main`, поэтому GitHub не даёт переписать её историю или
+удалить её. Правило лежит в [.github/rulesets/main.json](.github/rulesets/main.json) (решение 108). GitHub сам этот
+файл не читает, включить правило заново можно командой:
+
+    gh api -X POST repos/Je1al/ztmq/rulesets --input .github/rulesets/main.json
