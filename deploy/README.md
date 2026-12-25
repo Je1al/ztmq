@@ -120,8 +120,9 @@ Python: [.github/dependabot.yml](../.github/dependabot.yml). CI проверяе
 
 | Что | Где записано |
 |---|---|
-| Исходники Mosquitto для сборки плагина | [broker-plugin/Dockerfile](../broker-plugin/Dockerfile) |
-| Calico, Kyverno, Flux, описания объектов SPIFFE | [Makefile](../Makefile) |
+| Исходники Mosquitto и Alpine для сборки плагина | [broker-plugin/Dockerfile](../broker-plugin/Dockerfile). Alpine той же версии, что в образе Mosquitto, иначе образ не соберётся |
+| Calico, Kyverno, Flux | [Makefile](../Makefile) |
+| Описания объектов SPIFFE, той же версии, что controller-manager | [Makefile](../Makefile), [install.sh](k8s/spire/install.sh) |
 | k3d, flux, cosign, buildkit, PlatformIO | [ci.yml](../.github/workflows/ci.yml) |
 | ESP-IDF и библиотеки прошивки | [platformio.ini](../firmware/platformio.ini), [idf_component.yml](../firmware/src/idf_component.yml) |
 | Новый выпуск Kubernetes (1.35 → 1.36) | [cluster.yaml](k8s/cluster.yaml), исправления к 1.35 Dependabot предложит |

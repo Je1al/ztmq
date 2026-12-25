@@ -32,6 +32,12 @@ updates:
       - /deploy/demo/k8s
     ignore:
       - dependency-name: ztmq-* # собираем сами, в реестре их нет
+      # Плагин собирается на том же Alpine, что внутри образа Mosquitto. Когда Mosquitto перейдёт
+      # на новый, об этом скажет сборка broker-plugin, и версию меняем сами (решение 107).
+      - dependency-name: alpine
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
       # Новый выпуск Kubernetes это отдельная работа, а исправления к нынешнему нужны сразу.
       - dependency-name: rancher/k3s
         update-types:

@@ -330,12 +330,12 @@ $(CALICO):
 	mv $@.part $@
 
 # Описания объектов SPIFFE для controller-manager SPIRE: их нет в одном файле, скачиваем три.
-SPIRE_CRDS := deploy/k8s/spire/crds-v0.7.1.yaml
+SPIRE_CRDS := deploy/k8s/spire/crds-v0.8.1.yaml
 SPIRE_CRDS_SUM := 6c9b37a3b73d8427465ba4a9f032481a808718807ce038cd0e9b7336eb4f776d
 
 $(SPIRE_CRDS):
 	for crd in clusterspiffeids clusterfederatedtrustdomains clusterstaticentries; do \
-	  curl -fsSL https://raw.githubusercontent.com/spiffe/spire-controller-manager/v0.7.1/config/crd/bases/spire.spiffe.io_$$crd.yaml || exit 1; \
+	  curl -fsSL https://raw.githubusercontent.com/spiffe/spire-controller-manager/v0.8.1/config/crd/bases/spire.spiffe.io_$$crd.yaml || exit 1; \
 	done > $@.part
 	echo "$(SPIRE_CRDS_SUM)  $@.part" | shasum -a 256 -c
 	mv $@.part $@

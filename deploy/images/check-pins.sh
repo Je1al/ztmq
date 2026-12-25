@@ -31,6 +31,8 @@ same "broker-plugin/Dockerfile: заголовки Mosquitto" \
   "$(sed -nE 's#.*/mosquitto-([0-9.]+)\.tar\.gz.*#\1#p' broker-plugin/Dockerfile)" eclipse-mosquitto
 same "Makefile: описания объектов SPIFFE" \
   "$(sed -nE 's#^SPIRE_CRDS := .*crds-v([0-9.]+)\.yaml#\1#p' Makefile)" ghcr.io/spiffe/spire-controller-manager
+same "deploy/k8s/spire/install.sh: описания объектов SPIFFE" \
+  "$(sed -nE 's#.* crds-v([0-9.]+)\.yaml.*#\1#p' deploy/k8s/spire/install.sh)" ghcr.io/spiffe/spire-controller-manager
 
 [ "$failed" -eq 0 ] || exit 1
 echo "  ok    версии $(cut -d' ' -f1 <<< "$pins" | sort -u | wc -l | tr -d ' ') образов во всех файлах совпадают"

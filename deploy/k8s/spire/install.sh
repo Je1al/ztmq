@@ -9,7 +9,7 @@ apply() { k apply --server-side --force-conflicts -f - > /dev/null; }
 
 case "${1:-local}" in
   local | signed)
-    k apply --server-side -f crds-v0.7.1.yaml > /dev/null
+    k apply --server-side -f crds-v0.8.1.yaml > /dev/null
     k wait --for=condition=Established --timeout=60s \
       crd/clusterspiffeids.spire.spiffe.io crd/clusterfederatedtrustdomains.spire.spiffe.io \
       crd/clusterstaticentries.spire.spiffe.io > /dev/null

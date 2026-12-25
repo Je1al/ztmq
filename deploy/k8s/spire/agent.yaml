@@ -52,7 +52,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: spire-agent
-          image: ghcr.io/spiffe/spire-agent:1.16.1@sha256:9b3cc5ecf69dfb4ae942a5910614600d5ec6aff4a86e1eb71662949bf9a80c7a
+          image: ghcr.io/spiffe/spire-agent:1.17.0@sha256:c4d41fa99d607d9dfc9c176fc461bbdf4afc980252a15958bb666ba477ac5221
           args: [-config, /run/spire/config/agent.conf]
           env:
             - name: MY_NODE_NAME

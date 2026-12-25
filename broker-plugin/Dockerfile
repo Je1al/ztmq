@@ -20,6 +20,10 @@ RUN gcc -std=c11 -O2 -Wall -Wextra -Wpedantic -Wformat=2 -Wconversion -Werror \
     -lcurl -lcjson -lcrypto
 
 FROM eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+# Плагин должен быть собран с теми же библиотеками, с которыми работает: версия Alpine одна.
+RUN --mount=type=bind,from=build,source=/etc/alpine-release,target=/tmp/built-on \
+    built=$(cut -d. -f1,2 /tmp/built-on); runs=$(cut -d. -f1,2 /etc/alpine-release); \
+    [ "$built" = "$runs" ] || { echo "Плагин собран на Alpine $built, а брокер на $runs" >&2; exit 1; }
 # cJSON и OpenSSL в образе брокера уже есть.
 RUN apk add --no-cache libcurl
 COPY --from=build /src/ztmq_authz.so /usr/lib/ztmq_authz.so
