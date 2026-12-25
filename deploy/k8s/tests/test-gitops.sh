@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 source lib.sh
 
 device=sys-gitops
+stepca=$(sed -n '/image: smallstep/{s/.*image: //p;q;}' ../pki/step-ca.yaml)
 f() { k -n flux-system "$@"; }
 suspend() { f patch kustomization ztmq --type merge -p "{\"spec\": {\"suspend\": $1}}" > /dev/null; }
 cleanup() {
@@ -45,6 +46,38 @@ check "читать секреты не может" answer no can get secrets -n
 check "снять метку проверки подписей не может" answer no can patch namespaces/ztmq
 check "изменить правило проверки подписей не может" answer no can patch imagevalidatingpolicies.policies.kyverno.io/signed-images
 check "сделать что-либо в чужом пространстве имён не может" answer no can create configmaps -n kube-system
+# Там лежит ключ CA. Под с этим ключом мог бы его отдать, поэтому запрещено всё (решение 109).
+nothing_at_ca() {
+  local verb kind
+  for verb in get create patch delete; do
+    for kind in statefulsets pods configmaps secrets services serviceaccounts networkpolicies; do
+      answer no can "$verb" "$kind" -n ztmq-pki || { echo "$verb $kind"; return 1; }
+    done
+  done
+}
+check "у CA не может ничего" nothing_at_ca
+# Запрос только проверяется, создаваться ничего не должно: --dry-run=server.
+key_reader() {
+  k create --dry-run=server --as=system:serviceaccount:flux-system:ztmq-deployer -f - <<EOF
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: key-reader, namespace: $1}
+spec:
+  serviceName: key-reader
+  selector: {matchLabels: {app: key-reader}}
+  template:
+    metadata: {labels: {app: key-reader}}
+    spec:
+      containers:
+        - {name: reader, image: "$stepca", command: [ls, /key], volumeMounts: [{name: key, mountPath: /key}]}
+      volumes: [{name: key, secret: {secretName: step-ca}}]
+EOF
+}
+check "контроль: такой же набор подов в ztmq создать может" key_reader ztmq
+refuse "подключить к поду ключ CA не может" "cannot create resource.*ztmq-pki" key_reader ztmq-pki
+managed() { f get kustomization ztmq -o jsonpath='{range .status.inventory.entries[*]}{.id}{"\n"}{end}'; }
+no_ca() { managed | grep '^ztmq_broker_' > /dev/null && ! managed | grep '^ztmq-pki_'; }
+check "CA не входит в то, чем управляет Flux" no_ca
 
 echo "Чужая конфигурация"
 source_from() { # source_from <имя> <адрес> <ссылка в JSON>: такой же источник, как наш, но с другим адресом

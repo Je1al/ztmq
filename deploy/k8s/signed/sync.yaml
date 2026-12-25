@@ -38,7 +38,6 @@ spec:
   # удалённое вручную сетевое правило «готовым» не станет никогда: ждать пришлось бы до предела.
   wait: false
   healthChecks:
-    - {apiVersion: apps/v1, kind: StatefulSet, name: step-ca, namespace: ztmq-pki}
     - {apiVersion: apps/v1, kind: StatefulSet, name: broker, namespace: ztmq}
   timeout: 2m
   serviceAccountName: ztmq-deployer

@@ -1,9 +1,8 @@
-# То, что кластер получает сам: вся система без пространств имён. CI собирает это
-# в артефакт, подписывает и публикует: ../publish-config.sh
+# То, что кластер получает сам: вся система без пространств имён и без CA (../pki). CI собирает
+# это в артефакт, подписывает и публикует: ../publish-config.sh
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../../pki
   - ../../system
   - ../../devices
 patches:

@@ -114,7 +114,8 @@ Python: [.github/dependabot.yml](../.github/dependabot.yml). CI проверяе
 меняет. Заберите ветку запроса (`gh pr checkout <номер>`), впишите туда новую версию и контрольную сумму из
 соседнего файла, закоммитьте и отправьте: проверки пройдут заново.
 
-После слияния новой OPA или SPIRE обновите и работающий кластер: `make k8s-up IMAGES=signed`.
+После слияния новой OPA, step-ca, SPIRE или spiffe-helper обновите и работающий кластер:
+`make k8s-up IMAGES=signed`.
 
 Чего Dependabot не видит, то проверяйте сами:
 

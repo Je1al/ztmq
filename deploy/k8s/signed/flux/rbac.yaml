@@ -31,6 +31,10 @@ subjects:
 # Конфигурацию kustomize-controller применяет от имени этой учётной записи. Ей нельзя читать
 # секреты, менять пространства имён и правила проверки подписей: иначе тот, кто взломает
 # конвейер, первым делом отключил бы защиту.
+#
+# Запрета читать секреты мало: кто создаёт поды, тот может подключить к поду любой секрет из того же
+# пространства имён. Поэтому в ztmq-pki, где лежит ключ CA, у неё нет никаких прав, а в ztmq и
+# ztmq-devices нет секретов (решение 109). Новое пространство с секретами сюда не добавлять.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -82,34 +86,6 @@ kind: RoleBinding
 metadata:
   name: ztmq-deployer
   namespace: ztmq
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ztmq-deployer}
-subjects:
-  - {kind: ServiceAccount, name: ztmq-deployer, namespace: flux-system}
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: ztmq-deployer
-  namespace: ztmq-pki
-rules:
-  - apiGroups: [apps]
-    resources: [statefulsets]
-    verbs: &manage [get, list, watch, create, patch, update, delete]
-  - apiGroups: ['']
-    resources: [services, configmaps, serviceaccounts]
-    verbs: *manage
-  - apiGroups: [networking.k8s.io]
-    resources: [networkpolicies]
-    verbs: *manage
-  - apiGroups: ['']
-    resources: [pods] # только смотреть, готова ли система
-    verbs: [get, list, watch]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: ztmq-deployer
-  namespace: ztmq-pki
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: ztmq-deployer}
 subjects:
   - {kind: ServiceAccount, name: ztmq-deployer, namespace: flux-system}
