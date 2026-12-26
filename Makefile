@@ -207,10 +207,10 @@ test-trust: ## Проверить trust-сервис и модель довер�
 test-identity: ## Проверить identity-сервис и реестр сертификатов
 	$(call go_check,identity-test)
 
-# Около минуты. Число устройств можно изменить: make trust-false-positives TRUST_DEVICES=500
+# Чуть больше минуты. Число устройств можно изменить: make trust-false-positives TRUST_DEVICES=500
 trust-false-positives: export TRUST_DEVICES ?= 3000
-trust-false-positives: ## Измерить ложные срабатывания модели доверия
-	$(COMPOSE) run --rm trust-test go test -v -run TestFalsePositiveRate ./internal/trust
+trust-false-positives: ## Измерить ложные срабатывания и сравнить пределы модели доверия
+	$(COMPOSE) run --rm trust-test go test -v -run 'TestFalsePositiveRate|TestThresholdChoice' ./internal/trust
 
 # Брокер для этих тестов отдельный. При ошибке он остаётся, чтобы посмотреть лог.
 test-faults: certs ## Проверить сбои OPA и trust-сервиса
