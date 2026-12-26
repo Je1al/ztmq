@@ -1,6 +1,6 @@
 {
  "broker": "acl",
- "date": "2026-12-12",
+ "date": "2026-12-26",
  "warmup_s": 5.0,
  "duration_s": 120,
  "devices": [
@@ -29,7 +29,7 @@
   {
    "scenario": "flood100",
    "attack": true,
-   "passed": 11999,
+   "passed": 12000,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -51,7 +51,7 @@
   {
    "scenario": "flood100",
    "attack": true,
-   "passed": 11999,
+   "passed": 12000,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -183,7 +183,7 @@
   {
    "scenario": "flood10",
    "attack": true,
-   "passed": 1200,
+   "passed": 1201,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -271,7 +271,7 @@
   {
    "scenario": "flood2",
    "attack": true,
-   "passed": 264,
+   "passed": 265,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -667,7 +667,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 94,
+   "passed": 88,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -689,7 +689,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 44,
+   "passed": 58,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -711,7 +711,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 96,
+   "passed": 97,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -733,7 +733,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 78,
+   "passed": 87,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -755,7 +755,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 54,
+   "passed": 58,
    "refused": 0,
    "foreign": {
     "subscribe": {

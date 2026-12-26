@@ -1,6 +1,6 @@
 {
  "broker": "mtls",
- "date": "2026-12-12",
+ "date": "2026-12-26",
  "warmup_s": 5.0,
  "duration_s": 120,
  "devices": [
@@ -29,7 +29,7 @@
   {
    "scenario": "flood100",
    "attack": true,
-   "passed": 11999,
+   "passed": 12000,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -51,7 +51,7 @@
   {
    "scenario": "flood100",
    "attack": true,
-   "passed": 11999,
+   "passed": 12000,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -459,7 +459,7 @@
      "refused": 0
     }
    },
-   "leaked": 138713,
+   "leaked": 138722,
    "first_refused_s": null,
    "initial_score": null,
    "lowest_score": null,
@@ -481,7 +481,7 @@
      "refused": 0
     }
    },
-   "leaked": 138694,
+   "leaked": 138726,
    "first_refused_s": null,
    "initial_score": null,
    "lowest_score": null,
@@ -503,29 +503,7 @@
      "refused": 0
     }
    },
-   "leaked": 138704,
-   "first_refused_s": null,
-   "initial_score": null,
-   "lowest_score": null,
-   "lost_full_s": null,
-   "quarantine_s": null
-  },
-  {
-   "scenario": "scan",
-   "attack": true,
-   "passed": 40,
-   "refused": 0,
-   "foreign": {
-    "subscribe": {
-     "passed": 20,
-     "refused": 0
-    },
-    "publish": {
-     "passed": 20,
-     "refused": 0
-    }
-   },
-   "leaked": 138721,
+   "leaked": 138717,
    "first_refused_s": null,
    "initial_score": null,
    "lowest_score": null,
@@ -555,6 +533,28 @@
    "quarantine_s": null
   },
   {
+   "scenario": "scan",
+   "attack": true,
+   "passed": 40,
+   "refused": 0,
+   "foreign": {
+    "subscribe": {
+     "passed": 20,
+     "refused": 0
+    },
+    "publish": {
+     "passed": 20,
+     "refused": 0
+    }
+   },
+   "leaked": 138725,
+   "first_refused_s": null,
+   "initial_score": null,
+   "lowest_score": null,
+   "lost_full_s": null,
+   "quarantine_s": null
+  },
+  {
    "scenario": "exfil",
    "attack": true,
    "passed": 60,
@@ -667,7 +667,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 100,
+   "passed": 103,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -689,7 +689,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 48,
+   "passed": 89,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -711,7 +711,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 96,
+   "passed": 109,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -733,7 +733,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 73,
+   "passed": 108,
    "refused": 0,
    "foreign": {
     "subscribe": {
@@ -755,7 +755,7 @@
   {
    "scenario": "shared",
    "attack": true,
-   "passed": 74,
+   "passed": 89,
    "refused": 0,
    "foreign": {
     "subscribe": {
