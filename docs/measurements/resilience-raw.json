@@ -1447,6 +1447,741 @@
     "policy_applied": 60,
     "policy_effective_again": 66
    }
+  },
+  {
+   "id": 51335225766,
+   "date": "2026-12-23T12:43:50Z",
+   "commit": "dcc75f8",
+   "result": "cancelled",
+   "outages": {
+    "control": {
+     "ready_s": 1,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 3,
+     "gap_s": 3.6,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 4.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {}
+  },
+  {
+   "id": 51336982396,
+   "date": "2026-12-23T12:53:03Z",
+   "commit": "277211e",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 1,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 3,
+     "gap_s": 3.2,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 2.8,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 15,
+     "gap_s": 25.3,
+     "taken": 207,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "identity_pod": {
+     "ready_s": 14,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 3,
+    "unsigned_refused": 2,
+    "rule_restored": 18,
+    "policy_restored": 59,
+    "policy_applied": 70,
+    "policy_effective_again": 86
+   }
+  },
+  {
+   "id": 51342119581,
+   "date": "2026-12-23T13:19:21Z",
+   "commit": "9085121",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 2,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 4,
+     "gap_s": 9.9,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 5,
+     "gap_s": 1.5,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 20,
+     "gap_s": 22.1,
+     "taken": 181,
+     "unconfirmed": 0,
+     "missed_by_operator": 80
+    },
+    "identity_pod": {
+     "ready_s": 12,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 4,
+    "unsigned_refused": 2,
+    "rule_restored": 21,
+    "policy_restored": 63,
+    "policy_applied": 49,
+    "policy_effective_again": 83
+   }
+  },
+  {
+   "id": 51404698014,
+   "date": "2026-12-23T18:17:30Z",
+   "commit": "f1390fa",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 2,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 3,
+     "gap_s": 3.7,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 1.0,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 13,
+     "gap_s": 21.6,
+     "taken": 177,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "identity_pod": {
+     "ready_s": 10,
+     "gap_s": 0.3,
+     "taken": 100,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 5,
+    "unsigned_refused": 2,
+    "rule_restored": 24,
+    "policy_restored": 63,
+    "policy_applied": 45,
+    "policy_effective_again": 85
+   }
+  },
+  {
+   "id": 51666361223,
+   "date": "2026-12-24T21:01:56Z",
+   "commit": "eb8aba4",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 2,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 3,
+     "gap_s": 8.1,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 3.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 21,
+     "gap_s": 22.2,
+     "taken": 181,
+     "unconfirmed": 0,
+     "missed_by_operator": 80
+    },
+    "identity_pod": {
+     "ready_s": 18,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 3,
+    "unsigned_refused": 2,
+    "rule_restored": 23,
+    "policy_restored": 63,
+    "policy_applied": 25,
+    "policy_effective_again": 74
+   }
+  },
+  {
+   "id": 51826922134,
+   "date": "2026-12-25T18:09:21Z",
+   "commit": "8917d37",
+   "result": "cancelled",
+   "outages": {
+    "control": {
+     "ready_s": 2,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 3,
+     "gap_s": 3.9,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 2.8,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 14,
+     "gap_s": 19.7,
+     "taken": 161,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "identity_pod": {
+     "ready_s": 13,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 3,
+    "unsigned_refused": 2,
+    "rule_restored": 22,
+    "policy_restored": 62,
+    "policy_applied": 76
+   }
+  },
+  {
+   "id": 51829731877,
+   "date": "2026-12-25T18:32:05Z",
+   "commit": "7640915",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 1,
+     "gap_s": 0.3,
+     "taken": 100,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 4,
+     "gap_s": 3.7,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 24
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 1.0,
+     "taken": 100,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 22,
+     "gap_s": 48.4,
+     "taken": 391,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "identity_pod": {
+     "ready_s": 14,
+     "gap_s": 0.3,
+     "taken": 100,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 3,
+    "unsigned_refused": 2,
+    "rule_restored": 32,
+    "policy_restored": 62,
+    "policy_applied": 35,
+    "policy_effective_again": 79
+   }
+  },
+  {
+   "id": 51833733958,
+   "date": "2026-12-25T19:05:21Z",
+   "commit": "f734920",
+   "result": "cancelled",
+   "outages": {
+    "control": {
+     "ready_s": 1,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 3,
+     "gap_s": 3.9,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 3.0,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 14,
+     "gap_s": 25.1,
+     "taken": 205,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "identity_pod": {
+     "ready_s": 9,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 3,
+    "unsigned_refused": 2,
+    "rule_restored": 28
+   }
+  },
+  {
+   "id": 51836215308,
+   "date": "2026-12-25T19:25:48Z",
+   "commit": "ff1b614",
+   "result": "failure",
+   "outages": {
+    "control": {
+     "ready_s": 1,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 4,
+     "gap_s": 8.9,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 4,
+     "gap_s": 3.0,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 16,
+     "gap_s": 25.0,
+     "taken": 203,
+     "unconfirmed": 0,
+     "missed_by_operator": 66
+    },
+    "identity_pod": {
+     "ready_s": 12,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {}
+  },
+  {
+   "id": 51838285788,
+   "date": "2026-12-25T19:43:25Z",
+   "commit": "8723111",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 1,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 4,
+     "gap_s": 3.2,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 4,
+     "gap_s": 3.0,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 19,
+     "gap_s": 29.8,
+     "taken": 168,
+     "unconfirmed": 0,
+     "missed_by_operator": 20
+    },
+    "identity_pod": {
+     "ready_s": 14,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 3,
+    "unsigned_refused": 2,
+    "rule_restored": 18,
+    "policy_restored": 61,
+    "policy_applied": 53,
+    "policy_effective_again": 67
+   }
+  },
+  {
+   "id": 51841184526,
+   "date": "2026-12-25T20:08:10Z",
+   "commit": "1802312",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 2,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 4,
+     "gap_s": 10.5,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 2,
+     "gap_s": 3.8,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 17,
+     "gap_s": 20.1,
+     "taken": 165,
+     "unconfirmed": 0,
+     "missed_by_operator": 96
+    },
+    "identity_pod": {
+     "ready_s": 16,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 3,
+    "unsigned_refused": 3,
+    "rule_restored": 24,
+    "policy_restored": 60,
+    "policy_applied": 18,
+    "policy_effective_again": 74
+   }
+  },
+  {
+   "id": 51847823794,
+   "date": "2026-12-25T21:04:52Z",
+   "commit": "2e62267",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 2,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 4,
+     "gap_s": 8.2,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 1.5,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 17,
+     "gap_s": 22.9,
+     "taken": 187,
+     "unconfirmed": 0,
+     "missed_by_operator": 74
+    },
+    "identity_pod": {
+     "ready_s": 9,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 3,
+    "unsigned_refused": 1,
+    "rule_restored": 46,
+    "policy_restored": 58,
+    "policy_applied": 44,
+    "policy_effective_again": 86
+   }
+  },
+  {
+   "id": 51854480910,
+   "date": "2026-12-25T22:02:12Z",
+   "commit": "edacfd8",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 2,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 3,
+     "gap_s": 3.7,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 3.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 13,
+     "gap_s": 19.7,
+     "taken": 161,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "identity_pod": {
+     "ready_s": 12,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 4,
+    "unsigned_refused": 3,
+    "rule_restored": 39,
+    "policy_restored": 58,
+    "policy_applied": 42,
+    "policy_effective_again": 75
+   }
+  },
+  {
+   "id": 52001014361,
+   "date": "2026-12-26T20:01:29Z",
+   "commit": "89ec135",
+   "result": "success",
+   "outages": {
+    "control": {
+     "ready_s": 2,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 3,
+     "gap_s": 3.4,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 4,
+     "gap_s": 3.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_pod": {
+     "ready_s": 20,
+     "gap_s": 23.2,
+     "taken": 189,
+     "unconfirmed": 0,
+     "missed_by_operator": 72
+    },
+    "identity_pod": {
+     "ready_s": 16,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {
+    "stranger_refused": 3,
+    "unsigned_refused": 2,
+    "rule_restored": 41,
+    "policy_restored": 56,
+    "policy_applied": 6,
+    "policy_effective_again": 71
+   }
+  },
+  {
+   "id": 52022410796,
+   "date": "2026-12-26T23:05:52Z",
+   "commit": "54878cd",
+   "result": "cancelled",
+   "outages": {
+    "control": {
+     "ready_s": 1,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 3,
+     "gap_s": 2.9,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {}
+  },
+  {
+   "id": 52023379521,
+   "date": "2026-12-26T23:14:26Z",
+   "commit": "e07f953",
+   "result": "cancelled",
+   "outages": {
+    "control": {
+     "ready_s": 2,
+     "gap_s": 0.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "broker_crash": {
+     "ready_s": 2,
+     "gap_s": 4.4,
+     "taken": 96,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    },
+    "opa_crash": {
+     "ready_s": 3,
+     "gap_s": 3.3,
+     "taken": 99,
+     "unconfirmed": 0,
+     "missed_by_operator": 0
+    }
+   },
+   "checks": {}
   }
  ],
  "without_data": [
@@ -1474,6 +2209,9 @@
   49197695468,
   50089597141,
   50171069062,
-  50178006364
+  50178006364,
+  51846515103,
+  52021612659,
+  52024406121
  ]
 }
