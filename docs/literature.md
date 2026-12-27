@@ -6,7 +6,7 @@ NIST SP 800-207 и 800-162, RFC 5280 и 8446, SPIFFE, спецификации T
 Сравнение с промышленными аналогами в [analogs.md](analogs.md) и [comparison-aws.md](comparison-aws.md).
 
 **Как проверено.** Авторы, название, журнал, год, том, номер и страницы каждой записи с DOI
-взяты из реестра Crossref 18 декабря 2026 года, а не по памяти. Статья Д. И. Дикого и ГОСТ Р
+взяты из реестра Crossref 18 декабря 2026 года, а источников 32–34 27 декабря, а не по памяти. Статья Д. И. Дикого и ГОСТ Р
 сверены по их первоисточникам. Где поле проверить не удалось, это помечено «уточнить».
 
 **Оформление.** По ГОСТ Р 7.0.100-2018, иностранные источники на языке оригинала. У одного, двух
@@ -171,6 +171,30 @@ NIST SP 800-207 и 800-162, RFC 5280 и 8446, SPIFFE, спецификации T
     C. Sengul, A. Kirby. – [S. l.] : IETF, 2023. – Текст : электронный. – DOI 10.17487/RFC9431.
     *Для работы:* стандарт IETF об авторизации в MQTT по токенам доступа, альтернатива нашему
     подходу на сертификатах (1.6).
+32. Trust Aware Continuous Authorization for Zero Trust in Consumer Internet of Things / T. Dimitrakos,
+    T. Dilshener, A. Kravtsov [et al.]. – Текст : электронный // 2020 IEEE 19th International Conference on
+    Trust, Security and Privacy in Computing and Communications (TrustCom). – [S. l.] : IEEE, 2020. –
+    P. 1801–1812. – DOI 10.1109/TrustCom50675.2020.00247.
+    *Для работы:* доверие внутри правил ABAC и непрерывный пересмотр для умного дома. Среди авторов
+    La Marra, Martinelli, Rizos и Saracino. Из-за этой работы уточнена новизна (решение 113), прочитать целиком.
+33. BlueSky: Towards Convergence of Zero Trust Principles and Score-Based Authorization for IoT Enabled
+    Smart Systems / S. Ameer, M. Gupta, S. Bhatt, R. Sandhu. – Текст : электронный // Proceedings of the
+    27th ACM Symposium on Access Control Models and Technologies (SACMAT ’22). – New York : ACM, 2022. –
+    P. 235–244. – DOI 10.1145/3532105.3535020.
+    *Для работы:* требования к авторизации по оценке в системах Zero Trust для IoT, без реализации.
+34. A Novel MQTT-ZT Secure Broker: Zero Trust Architecture for IoT Security / M. James, T. Newe,
+    D. O’Shea, G. D. O’Mahony. – Текст : электронный // 2025 IEEE International Conference on Cyber
+    Security and Resilience (CSR). – [S. l.] : IEEE, 2025. – P. 433–439. –
+    DOI 10.1109/CSR64739.2025.11130016.
+    *Для работы:* ABAC и точка применения решений внутри брокера MQTT.
+35. Attribute-Based Zero Trust Authorization With Per-Message Policies for MQTT-Based Aircraft Cabin IoT /
+    N. Kuse, G. de Carvalho Bertoli, N. Vyas [et al.]. – Текст : электронный // arXiv : [сайт]. – 2026. –
+    arXiv:2612.22477. – Препринт.
+    *Для работы:* ABAC для MQTT без изменения брокера, политика внутри сообщения.
+36. TrustMQTT : [репозиторий исходного кода]. – 2026. – URL: https://github.com/richujames/trustmqtt
+    (дата обращения: 27.12.2026). – Текст : электронный.
+    *Для работы:* самый близкий проект: плагин для Mosquitto с нормой поведения и ступенчатым
+    ограничением прав. Лицензия не указана, код не использовать.
 
 ## Чего не хватает
 
