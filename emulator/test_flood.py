@@ -10,7 +10,7 @@ import time
 import unittest
 
 from client import ConnectionDenied, ConnectionFailed, Refused
-from test_access import CERTS, HOST, device
+from test_access import CERTS, device
 from test_revocation import enroll
 from test_trust import QUARANTINE, forget, trust
 

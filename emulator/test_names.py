@@ -14,7 +14,7 @@ from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 
 from client import Refused
-from test_access import CA, CERTS, HOST, ID, OWN, device
+from test_access import CERTS, HOST, ID, OWN, device
 from test_topics import OTHER
 from trust_stub import TrustStub
 

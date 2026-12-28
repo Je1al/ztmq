@@ -18,14 +18,11 @@ import time
 import unittest
 from pathlib import Path
 
-import unix_http
 from console import Operator
 from cutter import Cutter
 from device import Device, Sensor
-from renewal import RenewalRefused
 from rotation import Credentials, Rotation
 from test_access import CA, CERTS, HOST
-from test_revocation import CONTROL_SOCKET
 from test_theft import revocation
 from test_trust import forget, trust
 
