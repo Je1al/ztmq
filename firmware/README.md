@@ -20,7 +20,8 @@
 | [src/console.c](src/console.c) | Провижининг по USB |
 | [src/board.c](src/board.c) | Датчик температуры чипа и светодиод |
 | [provision.py](provision.py) | Провижининг со стороны компьютера, его запускает `make esp32` |
-| [test_provision.py](test_provision.py) | Проверка провижининга на подставной плате, `make test-esp32` |
+| [measure.py](measure.py) | Замеры плат, `make bench-esp32` |
+| [test_provision.py](test_provision.py), [test_measure.py](test_measure.py) | Проверки провижининга и разбора замеров без железа, `make test-esp32` |
 
 ## Что нужно
 
