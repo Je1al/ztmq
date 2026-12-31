@@ -262,6 +262,8 @@ test: test-images test-limits test-policy test-trust test-identity test-simulati
 	$(COMPOSE) run --rm trust-check
 	$(COMPOSE) run --rm identity-check
 	@$(MAKE) --no-print-directory tpm-device ID=device-tpm
+	@# Сертификаты прошлых запусков действуют ещё сутки, а больше пяти сразу реестр не допускает.
+	@$(ENROLL) --restore < deploy/certs/devices/device-tpm/tls.crt
 	$(COMPOSE) exec -T trust /trust-service reset device-tpm
 	$(COMPOSE) run --rm -e TPM_STATE=/certs/devices/device-tpm/tpm tpm-check
 	@bash deploy/test-restarts.sh
