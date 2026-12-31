@@ -17,6 +17,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from console import Operator
 from cutter import Cutter
@@ -168,6 +169,36 @@ class RotationTest(unittest.TestCase):
         self.assertGreaterEqual(cutter.cut, 4)
         self.assertNotEqual(credentials.cert.read_bytes(), before)
         self.assertIsNone(revocation(name), "обрыв связи принят за кражу")
+
+    def test_local_failures_do_not_stop_renewal(self):
+        """Сначала не запускаются программы, потом не отвечает TPM, потом всё снова работает. Связь тут
+        ни при чём, но такой сбой тоже проходит сам. Если поток обновления на нём остановится,
+        устройство поработает до конца срока сертификата и пропадёт (решение 115)."""
+        name = "device-hiccup"
+        credentials = Credentials(name, CA, self.copy(name))
+        before = credentials.cert.read_bytes()
+        credentials.renew_at = iter([time.time(), time.time() + 3600]).__next__  # сейчас и потом нескоро
+        rotation = Rotation(credentials)
+        usual_retry, path, failures = rotation._retry, os.environ["PATH"], []
+
+        def retry(error):
+            failures.append(type(error).__name__)
+            usual_retry(error)  # и сама не должна упасть, хотя openssl не запускается
+            if len(failures) == 1:
+                os.environ["PATH"] = path
+            else:
+                os.environ.pop("TPM2TOOLS_TCTI", None)
+            return time.time() + 0.1
+
+        rotation._retry = retry
+        with mock.patch.dict(os.environ, {"PATH": "", "TPM2TOOLS_TCTI": "swtpm:host=127.0.0.1,port=1"}):
+            rotation.start()
+            renewed = rotation.renewed.wait(20)
+            rotation.stop()
+        self.assertTrue(renewed, f"обновление остановилось, сбои: {failures}")
+        self.assertEqual(failures, ["FileNotFoundError", "RuntimeError"])
+        self.assertNotEqual(credentials.cert.read_bytes(), before)
+        self.assertIsNone(revocation(name), "местный сбой принят за кражу")
 
     def robbed(self, name):
         """Устройство с коротким сертификатом и его точная копия у вора."""

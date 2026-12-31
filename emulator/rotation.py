@@ -167,12 +167,17 @@ class Rotation(threading.Thread):
                     self.refusal = error.reason
                     return
                 due = self._retry(error)
-            except OSError as error:  # сервис недоступен, сюда входят и ошибки TLS
+            except Exception as error:
+                # Нет связи, не ответил TPM, не запустился openssl: всё это может пройти само. Поток
+                # должен жить при любой ошибке: без него сертификат кончится, и устройство пропадёт
+                # (решение 115).
                 due = self._retry(error)
 
     def _retry(self, error):
         """Следующая попытка через двадцатую часть оставшегося срока, но не чаще раза в секунду."""
-        left = self.credentials.expires_at() - time.time()
-        pause = min(max(1, left / 20), 15 * 60)
-        log.warning("обновление не удалось: %s", error)
-        return time.time() + pause
+        log.warning("обновление не удалось: %s", str(error) or repr(error))
+        try:
+            left = self.credentials.expires_at() - time.time()
+        except (OSError, subprocess.SubprocessError):  # не запустился openssl, срок узнать нечем
+            left = 0
+        return time.time() + min(max(1, left / 20), 15 * 60)

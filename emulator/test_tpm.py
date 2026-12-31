@@ -11,8 +11,9 @@ from pathlib import Path
 
 import tpm
 import unix_http
-from device import Device, release_tpm
+from device import Device, Sensor, release_tpm
 from renewal import RenewalRefused, create_request, renew, send_request
+from rotation import Credentials
 from test_access import CA, CERTS, HOST
 from test_revocation import CONTROL_SOCKET
 from tpm import start_other, stop_other, without_tpm
@@ -70,6 +71,30 @@ class TpmTest(unittest.TestCase):
                 key.write_bytes(tpm.create_key())
                 tpm.certify(key)
         self.assertEqual((tpm.sessions(), tpm.transients()), before)
+
+    def test_busy_tpm_does_not_stop_sensor(self):
+        """Все три места в TPM заняты, и ключ для подключения не загрузить. Датчик не падает, а
+        пробует снова, и когда место появляется, доходит до подключения (решение 115)."""
+        sensor = Sensor(Credentials(ID, CA, OWN), "localhost", port=1)  # брокера там нет, он и не нужен
+        sensor._pause = 0  # не ждать между попытками
+        with tempfile.TemporaryDirectory() as folder:
+            while len(tpm.transients()) < 3:
+                tpm.tool("tpm2_createprimary", "-Q", "-C", "o", "-G", "ecc256", "-c", Path(folder, "taken.ctx"))
+        taken = list(tpm.transients())
+
+        def leave():
+            while taken:
+                tpm.tool("tpm2_flushcontext", taken.pop())
+
+        self.addCleanup(leave)
+        with self.assertLogs("device", "WARNING") as busy:
+            sensor.step()
+        leave()
+        with self.assertLogs("device", "WARNING") as free:
+            sensor.step()
+        self.assertIn("ключ не загрузился", busy.output[0])
+        self.assertIn("нет связи", free.output[0])
+        self.assertEqual(len(sensor.waiting), 2, "показание потеряно")
 
     def test_renewal_without_tpm_proof_is_refused(self):
         """Запрос на обновление без справки TPM о новом ключе отклоняется: ключ мог быть вне TPM.

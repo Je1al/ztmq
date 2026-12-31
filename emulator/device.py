@@ -131,6 +131,9 @@ class Sensor:
         except ConnectionFailed as error:
             log.warning("нет связи: %s", error)
             return False
+        except OSError as error:  # до брокера не дошло: например, TPM занят или не отвечает
+            log.warning("ключ не загрузился: %s", error)
+            return False
         self._device = device
         return True
 
