@@ -190,8 +190,14 @@ func (e *Engine) roll(c *client, now time.Time) {
 		c.current.start = now
 		return
 	}
+	if now.Before(c.current.start) {
+		// Часы сервера перевели назад. Старое окно не закрылось бы, пока они не догонят прежнее
+		// время, и обычные сообщения, накопившись в нём, сошли бы за флуд (решение 114).
+		c.current = window{start: now}
+		return
+	}
 	passed := now.Sub(c.current.start) / e.cfg.Window
-	if passed < 1 { // окно ещё идёт, или часы перевели назад
+	if passed < 1 { // окно ещё идёт
 		return
 	}
 	e.closeWindow(c)

@@ -318,11 +318,36 @@ func TestDevicesAreIndependent(t *testing.T) {
 	s.want(s.score() == maxScore, "чужие нарушения задели исправное устройство")
 }
 
+// Часы сервера спешили, и их поправили назад. Устройство работает как прежде, поэтому прав терять
+// не должно. Сдвиг больше окна опаснее всего: без нового окна сообщения копились бы в старом,
+// пока часы не догонят прежнее время, и сошли бы за флуд (решение 114).
 func TestClockGoingBackwards(t *testing.T) {
+	for _, every := range []time.Duration{2 * time.Second, 250 * time.Millisecond} {
+		for _, back := range []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, time.Hour} {
+			t.Run(fmt.Sprintf("раз в %v, назад на %v", every, back), func(t *testing.T) {
+				s := newSim(t, 7)
+				s.send(Connect, 0)
+				s.periodic(time.Hour, every)
+				s.now = s.now.Add(-back)
+				s.periodic(2*time.Hour, every)
+				s.want(!s.lost, "исправное устройство потеряло полные права")
+				s.want(s.score() == maxScore, "доверие не восстановилось")
+			})
+		}
+	}
+}
+
+// Перевод часов не должен и помогать нарушителю: штрафы остаются, новый флуд замечен.
+func TestClockGoingBackwardsForgivesNothing(t *testing.T) {
 	s := trusted(t)
-	s.now = s.now.Add(-time.Hour)
+	s.periodic(5*time.Second, 10*time.Millisecond)
+	before := s.score()
+	s.want(before < full, "флуд не замечен")
+	s.now = s.now.Add(-2 * time.Minute)
 	s.send(Publish, 58)
-	s.want(s.score() == maxScore, "перевод часов назад не должен менять доверие")
+	s.want(s.score() == before, "перевод часов вернул доверие, было %d", before)
+	s.periodic(5*time.Second, 10*time.Millisecond)
+	s.want(s.score() < restricted, "после перевода часов флуд не замечен")
 }
 
 func TestSnapshot(t *testing.T) {
