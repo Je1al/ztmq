@@ -177,26 +177,27 @@ class RotationTest(unittest.TestCase):
         name = "device-hiccup"
         credentials = Credentials(name, CA, self.copy(name))
         before = credentials.cert.read_bytes()
-        credentials.renew_at = iter([time.time(), time.time() + 3600]).__next__  # сейчас и потом нескоро
         rotation = Rotation(credentials)
         usual_retry, path, failures = rotation._retry, os.environ["PATH"], []
 
         def retry(error):
             failures.append(type(error).__name__)
             usual_retry(error)  # и сама не должна упасть, хотя openssl не запускается
-            if len(failures) == 1:
+            if len(failures) == 2:
                 os.environ["PATH"] = path
-            else:
+            elif len(failures) == 3:
                 os.environ.pop("TPM2TOOLS_TCTI", None)
             return time.time() + 0.1
 
         rotation._retry = retry
         with mock.patch.dict(os.environ, {"PATH": "", "TPM2TOOLS_TCTI": "swtpm:host=127.0.0.1,port=1"}):
+            rotation.report(accepted=False)  # брокер отказал в тот же момент: датчик не должен упасть
             rotation.start()
             renewed = rotation.renewed.wait(20)
             rotation.stop()
         self.assertTrue(renewed, f"обновление остановилось, сбои: {failures}")
-        self.assertEqual(failures, ["FileNotFoundError", "RuntimeError"])
+        # Узнать срок при включении, обновиться без openssl, обновиться без TPM.
+        self.assertEqual(failures, ["FileNotFoundError", "FileNotFoundError", "RuntimeError"])
         self.assertNotEqual(credentials.cert.read_bytes(), before)
         self.assertIsNone(revocation(name), "местный сбой принят за кражу")
 

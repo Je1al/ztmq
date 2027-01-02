@@ -26,6 +26,8 @@ log = logging.getLogger("rotation")
 
 # С этими причинами повторять запрос бесполезно, нужен администратор.
 FINAL = {"certificate_revoked", "certificate_expired", "certificate_not_registered", "renewal_not_permitted"}
+# Не запустился openssl: например, не хватило памяти. Срок сертификата в этот момент узнать нечем.
+NO_OPENSSL = (OSError, subprocess.SubprocessError)
 
 
 class Credentials:
@@ -141,14 +143,20 @@ class Rotation(threading.Thread):
         if accepted:
             self._alarm_at, self._alarmed = None, False
         elif self._alarm_at is None:
-            self._alarm_at = time.time() + self.credentials.patience()
+            try:
+                self._alarm_at = time.time() + self.credentials.patience()
+            except NO_OPENSSL as error:  # узнаем при следующем отказе
+                log.warning("не узнать срок сертификата: %s", error)
         elif not self._alarmed and time.time() >= self._alarm_at:
             self._alarmed = True  # одного раза достаточно, дальше работают обычные повторы
             log.warning("брокер не принимает данные, проверяю сертификат обновлением")
             self._wake.set()
 
     def run(self):
-        due = self.credentials.renew_at()
+        try:
+            due = self.credentials.renew_at()
+        except NO_OPENSSL as error:  # обновиться раньше времени безопасно, а не обновиться нет
+            due = self._retry(error)
         while True:
             log.info("обновление сертификата через %.0f с", max(0, due - time.time()))
             self._wake.wait(max(0, due - time.time()))
@@ -178,6 +186,6 @@ class Rotation(threading.Thread):
         log.warning("обновление не удалось: %s", str(error) or repr(error))
         try:
             left = self.credentials.expires_at() - time.time()
-        except (OSError, subprocess.SubprocessError):  # не запустился openssl, срок узнать нечем
+        except NO_OPENSSL:
             left = 0
         return time.time() + min(max(1, left / 20), 15 * 60)
